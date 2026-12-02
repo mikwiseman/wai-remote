@@ -210,7 +210,7 @@ async function createOffer(name:string,token:number,configuration:RTCConfigurati
   });
   if(token!==connectionToken)return;
   nonce=b64(crypto.getRandomValues(new Uint8Array(32)));
-  const payload=bytes(JSON.stringify({hostID,peerID:device.id,publicKey:device.publicKey,nonce,expiresAt:Date.now()+100000,name,sdp:peer.localDescription!.sdp}));
+  const payload=bytes(JSON.stringify({hostID,peerID:device.id,publicKey:device.publicKey,nonce,expiresAt:Date.now()+100000,name,sdp:peer.localDescription!.sdp,lateInput:true}));
   const body={payload:b64(payload),signature:await sign(device,'wai-remote/offer/v1',payload),proof:pairSecret?await proof(pairSecret,payload):undefined};
   if(token!==connectionToken)return;signal('offer',body);status(pairSecret?'Подтвердите подключение в WAI Remote на Mac.':'Подключаемся к Mac…');
 }

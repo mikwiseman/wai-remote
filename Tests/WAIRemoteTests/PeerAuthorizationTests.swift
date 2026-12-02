@@ -88,6 +88,20 @@ final class PeerAuthorizationTests: XCTestCase {
         }
     }
 
+    func testOnlyViewersThatResumeOnAnyStateKeepLateInputAfterAStall() throws {
+        let identity = DeviceIdentity()
+        let peer = TrustedPeer(id: identity.id, publicKey: identity.publicKey, name: "Trusted", permissions: .init(), labOnly: false)
+        for declared in [nil, true] as [Bool?] {
+            try withHost(peers: [peer]) { host, _ in
+                var current = offer(to: host, from: identity); current.lateInput = declared
+                host.receiveSignal(try signal(current, identity: identity))
+                XCTAssertEqual(host.connectedName, "Test viewer")
+                XCTAssertEqual(host.machine?.keepsLateInput, declared == true,
+                               "Older viewers wait for a new epoch after their own transport loss.")
+            }
+        }
+    }
+
     func testInvalidApprovalDoesNotSaveOrConnect() throws {
         try withHost { host, url in
             host.pending = PendingPeer(offer: offer(to: host, from: DeviceIdentity()))

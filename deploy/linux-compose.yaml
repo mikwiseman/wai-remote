@@ -1,0 +1,22 @@
+services:
+  remote:
+    build: ./linux
+    container_name: wai-remote-linux
+    init: true
+    restart: unless-stopped
+    command: ["serve", "-name", "WAI Messages", "-height", "1000"]
+    volumes:
+      - ./.data:/data
+      - browser-display:/tmp/.X11-unix
+    mem_limit: 512m
+    cpus: 1.5
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "2m", max-file: "2"}
+volumes:
+  browser-display:
+    external: true
+    name: wai-messages-browser-display

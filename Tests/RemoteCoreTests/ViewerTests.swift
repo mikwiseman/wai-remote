@@ -69,6 +69,7 @@ final class ViewerTests: XCTestCase {
 
     func testInterruptionPausesOutputUntilTheHostSpeaksWithoutANewEpoch() throws {
         let host = SessionMachine(surface: .init(id: "s", width: 1280, height: 800))
+        host.keepsLateInput = true
         var viewer = ViewerSession()
         _ = try viewer.accept(host.state)
         let sent = try XCTUnwrap(viewer.make("heartbeat"))
@@ -84,6 +85,7 @@ final class ViewerTests: XCTestCase {
 
     func testReleaseDuringAnInterruptionDoesNotWaitForAnEpochTheHostNeverStarts() throws {
         let host = SessionMachine(surface: .init(id: "s", width: 1280, height: 800))
+        host.keepsLateInput = true
         var viewer = ViewerSession()
         _ = try viewer.accept(host.state)
         XCTAssertTrue(host.handle(try XCTUnwrap(viewer.make("heartbeat")), now: 1).accepted)

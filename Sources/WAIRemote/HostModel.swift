@@ -14,6 +14,7 @@ struct Offer: Codable {
     let name: String
     let sdp: String
     var localPointer: Bool? = nil
+    var lateInput: Bool? = nil
     var replaceSessionID: String? = nil
 }
 struct PendingPeer: Identifiable {
@@ -67,7 +68,7 @@ final class HostModel: ObservableObject {
     private let signalSender: (([String: Any]) -> Void)?
     private var transport: PeerTransport?
     private var iceConfiguration = ICEConfiguration.local
-    private var machine: SessionMachine?
+    private(set) var machine: SessionMachine?
     private var activePeer: TrustedPeer?
     private var sessionStartedAt: TimeInterval?
     private let injector = InputInjector()
@@ -484,6 +485,7 @@ final class HostModel: ObservableObject {
         if let machine, machine.author == offer.peerID, machine.state.surface == surface {
             machine.reconnect(); _ = machine.setPermissions(permissions)
         } else { machine = SessionMachine(surface: surface, permissions: permissions, author: offer.peerID) }
+        machine?.keepsLateInput = offer.lateInput == true
         _ = machine?.setSystemControlAllowed(isLab || controlAllowed)
         if !iceConfiguration.iceServers.isEmpty && iceConfiguration.expiresAt <= Date().timeIntervalSince1970 {
             stop(reason: "Обновляем параметры подключения…", cause: "relay-expired", preservingAccess: true); return

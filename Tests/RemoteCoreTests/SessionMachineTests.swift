@@ -38,7 +38,7 @@ final class SessionMachineTests: XCTestCase {
         XCTAssertFalse(host.state.permissions.control, "A revoked owner grant must stay revoked after macOS permission returns.")
     }
     func testTransportInterruptionLiftsHeldInputAndKeepsLateInputAndLocalPause() {
-        let host = machine()
+        let host = machine(); host.keepsLateInput = true
         let queued = pointer(host.state), epoch = host.state.inputEpoch
         let interrupted = host.transportInterrupted()
         XCTAssertTrue(interrupted.releaseInput)
@@ -76,7 +76,7 @@ final class SessionMachineTests: XCTestCase {
         XCTAssertNil(host.handle(pointer(host.state), now: 1).input)
     }
     func testStallLiftsHeldInputButDeliversLateInputInOrder() {
-        let host = machine()
+        let host = machine(); host.keepsLateInput = true
         let oldState = host.state
         XCTAssertNotNil(host.handle(pointer(oldState), now: 1).input)
         var heartbeat = WireMessage(type: "heartbeat", state: oldState); heartbeat.sequence = 1
@@ -94,6 +94,22 @@ final class SessionMachineTests: XCTestCase {
         XCTAssertFalse(host.stalled)
         XCTAssertEqual(host.handle(up, now: 5.4).input?.action, "up", "A click sent before the uplink stalled must arrive, not vanish.")
         XCTAssertFalse(host.handle(up, now: 5.5).accepted, "Replays stay rejected.")
+    }
+    func testViewersWithoutLateInputStillGetANewEpochOnEveryStall() {
+        // Older viewers wait for a new epoch after their own transport loss.
+        // A same-epoch stall would leave them connected but silently dropping input.
+        let host = machine()
+        let epoch = host.state.inputEpoch
+        XCTAssertTrue(host.handle(WireMessage(type: "heartbeat", state: host.state), now: 1).accepted)
+        XCTAssertTrue(host.tick(now: 3.1).releaseInput)
+        XCTAssertEqual(host.state.inputEpoch, epoch + 1)
+        XCTAssertTrue(host.handle(WireMessage(type: "heartbeat", state: host.state), now: 4).accepted)
+        XCTAssertTrue(host.tick(now: 6.1).stateChanged)
+        XCTAssertEqual(host.state.inputEpoch, epoch + 2, "Silent again after resuming: another epoch.")
+        host.keepsLateInput = true
+        XCTAssertTrue(host.handle(WireMessage(type: "heartbeat", state: host.state), now: 7).accepted)
+        XCTAssertTrue(host.tick(now: 9.1).stateChanged)
+        XCTAssertEqual(host.state.inputEpoch, epoch + 2, "Viewers that resume on any state keep their late input.")
     }
     func testLocalDrawingCannotBeOverriddenByRemoteModeChange() {
         let host = machine()

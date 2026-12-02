@@ -7,6 +7,10 @@ public final class SessionMachine {
     public private(set) var stalled = false
     public let author: String
     public private(set) var ink = InkStore()
+    /// Viewers that resume on any host state say so in their signed offer. Older
+    /// viewers wait for a new epoch after their own transport loss, so a stall
+    /// still starts one for them, at the cost of the input it delays.
+    public var keepsLateInput = false
     private var lastActivity: Double?
     private var locallyPaused = false
     private var approvedPermissions: Permissions
@@ -168,10 +172,11 @@ public final class SessionMachine {
         return e
     }
     /// A silent viewer must not leave input held, but the ordered channel may
-    /// still deliver what it sent before the stall. Keep the epoch for that input.
+    /// still deliver what it sent before the stall. Keep the epoch for that input
+    /// when the viewer can resume without a new one.
     private func stall(reason: String) -> SessionEffects {
         stalled = true
-        return lift(reason: reason)
+        return keepsLateInput ? lift(reason: reason) : invalidate(reason: reason)
     }
     private func invalidate(reason: String) -> SessionEffects {
         state.inputEpoch += 1; state.nextSequence = 0

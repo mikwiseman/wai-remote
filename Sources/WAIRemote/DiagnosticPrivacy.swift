@@ -45,7 +45,7 @@ enum DiagnosticPrivacy {
         "renderer": numbers("fps gapP95Ms gapMaxMs gapsOver100Ms"),
         "display-metrics": numbers("frames dropped corrupted delaySeconds"),
         "display-skipped": [:],
-        "encoder": ["implementation": .label(["WebRTC"]), "lowLatency": .boolean],
+        "encoder": ["implementation": .label(["WebRTC", "VideoToolbox"]), "lowLatency": .boolean],
         "frame-timing": ["stage": .label(["decode-input", "decode-output", "render", "display-enqueue"]), "samples": .samples],
         "ice-policy": flags("relayOnly"),
         "ice-ready": combine(numbers("gatheringMs candidateCount"), flags("hasRelay")),

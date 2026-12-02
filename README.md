@@ -62,6 +62,10 @@ Then select that address under **Настройки → Диагностика**
 
 [Deployment and release procedure](docs/RELEASING.md) · [Security](SECURITY.md) · [Seven icon concepts](design/icons/README.md)
 
+Linux X11 servers can use the separate [Linux host](linux/README.md), including
+the browser desktop used by WAI Messages. It connects to the existing viewer;
+its supported controls and pairing procedure are documented separately.
+
 ## Source map
 
 | Directory | Purpose |
