@@ -1,9 +1,17 @@
 import SwiftUI
 import RemoteCore
+import WebRTC
 
 @main struct WAIRemotePhoneApp: App {
     @StateObject private var model = PhoneModel()
     @Environment(\.scenePhase) private var phase
+    init() {
+        RTCInitFieldTrialDictionary([
+            "WebRTC-ForcePlayoutDelay": "min_ms:60,max_ms:70",
+            kRTCFieldTrialFlexFec03AdvertisedKey: kRTCFieldTrialEnabledValue,
+            kRTCFieldTrialFlexFec03Key: kRTCFieldTrialEnabledValue
+        ])
+    }
     var body: some Scene {
         WindowGroup {
             PhoneView(model: model)

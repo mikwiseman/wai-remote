@@ -71,7 +71,10 @@ final class VideoCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         // 60 Hz capture once encoding takes over 33 ms under GPU load.
         // Eight is ScreenCaptureKit's supported limit, not a playout queue.
         config.queueDepth = 8; config.showsCursor = true; config.capturesAudio = false
+        config.captureResolution = .best
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        config.colorSpaceName = CGColorSpace.sRGB
+        config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         return config
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {

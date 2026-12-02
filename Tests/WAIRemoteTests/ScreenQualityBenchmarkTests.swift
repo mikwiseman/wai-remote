@@ -22,7 +22,7 @@ final class ScreenQualityBenchmarkTests: XCTestCase {
         let codec = try Codec(kbps: 150, fps: 30, stock: true)
         defer { codec.release() }
         var decoded: (index: Int?, qp: Int)?
-        codec.encoded = { _, _, qp, _ in decoded = (nil, qp) }
+        codec.encoded = { _, _, qp, _, _ in decoded = (nil, qp) }
         for (frame, index) in indices.enumerated() {
             let buffer = try XCTUnwrap(SyntheticDesktop.buffer())
             CVPixelBufferLockBaseAddress(buffer, [])
@@ -49,10 +49,6 @@ final class ScreenQualityBenchmarkTests: XCTestCase {
         let page = SyntheticDesktop.State()
         func scrolled(_ offset: Int) -> SyntheticDesktop.State { var state = page; state.offsets[0] = offset / 2 * 2; return state }
         var keyframes: [[String: Any]] = [], scrolls: [[String: Any]] = [], cadence: [[String: Any]] = []
-        for kbps in rates {
-            let frame = try XCTUnwrap(run(desktop, kbps: kbps, fps: 30, frames: [(page, 0, 0)]).first)
-            keyframes.append(["mbps": Bench.round(Double(kbps) / 1000), "bytes": frame.bytes, "qp": frame.qp, "psnr": Bench.round(frame.psnr)])
-        }
         // One second of scrolling at 600 px/s at 30 fps, then the static screen:
         // silent like ScreenCaptureKit, or re-sent by StaticRefinement. PSNR is
         // what the viewer shows at each frame's time, so a dropped frame counts
@@ -60,25 +56,37 @@ final class ScreenQualityBenchmarkTests: XCTestCase {
         let scroll = [(page, 0, 0.0)] + (1...30).map { (scrolled($0 * 20), $0, Double($0) / 30) }
         let refine = Int(StaticRefinement.window / StaticRefinement.interval - 0.5)
         let repeats = (1...refine).map { (scrolled(600), 30, 1 + Double($0) * StaticRefinement.interval) }
-        for kbps in rates {
-            for refined in [false, true] {
-                let frames = try run(desktop, kbps: kbps, fps: 30, frames: scroll + (refined ? repeats : []))
-                let sharp = frames.indices.dropFirst(30).first { (frames[$0].psnr ?? 0) >= 35 }
-                scrolls.append(["mbps": Bench.round(Double(kbps) / 1000), "repeats": refined, "keyBytes": frames[0].bytes, "keyQP": frames[0].qp,
-                    "qp": frames.map(\.qp), "dropped": frames.filter { $0.bytes == 0 }.count,
-                    "psnrScroll": Bench.round(Bench.mean(frames[1...30].compactMap(\.psnr))), "psnrFinal": Bench.round(frames.last?.psnr),
-                    "sharpMs": Bench.round(sharp.map { $0 == 30 ? 0 : Double($0 - 30) * StaticRefinement.interval * 1000 }),
-                    "scrollMbps": Bench.round(Double(frames[1...30].map(\.bytes).reduce(0, +)) * 8 / 1e6),
-                    "staticMbps": Bench.round(Double(frames.dropFirst(31).map(\.bytes).reduce(0, +)) * 8 / StaticRefinement.window / 1e6)])
+        for stock in [true, false] {
+            let encoder = stock ? "stock" : "app"
+            for kbps in rates {
+                let frame = try XCTUnwrap(run(desktop, kbps: kbps, fps: 30, stock: stock, frames: [(page, 0, 0)]).first)
+                keyframes.append(["encoder": encoder, "mbps": Bench.round(Double(kbps) / 1000), "bytes": frame.bytes, "qp": frame.qp, "psnr": Bench.round(frame.psnr)])
             }
-        }
-        // Whether fewer frames buy detail during continuous motion at a constrained rate.
-        for fps in [30, 10] {
-            let frames = try run(desktop, kbps: 1000, fps: fps, frames: (0..<(fps * 4)).map { (scrolled($0 * 120 / fps), $0, Double($0) / Double(fps)) })
-            cadence.append(["fps": fps, "mbps": 1, "psnr": Bench.round(Bench.mean(frames.compactMap(\.psnr))),
-                            "qpMedian": Bench.percentile(frames.filter { $0.bytes > 0 }.map { Double($0.qp) }, 0.5) ?? -1,
-                            "dropped": frames.filter { $0.bytes == 0 }.count,
-                            "actualMbps": Bench.round(Double(frames.map(\.bytes).reduce(0, +)) * 8 / 4e6)])
+            for kbps in rates {
+                for refined in [false, true] {
+                    let all = scroll + (refined ? repeats : [])
+                    let frames = try run(desktop, kbps: kbps, fps: 30, stock: stock, frames: all)
+                    let sharp = frames.indices.dropFirst(30).first { (frames[$0].psnr ?? 0) >= 35 }
+                    let final = frames.indices.dropFirst(30).first { frames[$0].bytes > 0 }
+                    scrolls.append(["encoder": encoder, "mbps": Bench.round(Double(kbps) / 1000), "repeats": refined,
+                        "keyBytes": frames[0].bytes, "keyQP": frames[0].qp, "qp": frames.map(\.qp), "dropped": frames.filter { $0.bytes == 0 }.count,
+                        "psnrScroll": Bench.round(Bench.mean(frames[1...30].compactMap(\.psnr))), "psnrFinal": Bench.round(frames.last?.psnr),
+                        "finalMs": Bench.round(final.map { (all[$0].2 - 1) * 1000 }, 0), "sharpMs": Bench.round(sharp.map { (all[$0].2 - 1) * 1000 }, 0),
+                        "encodeMs": Bench.percentile(frames.compactMap(\.encodeMs), 0.5).map { Bench.round($0, 1) } ?? NSNull(),
+                        "encodeMsP95": Bench.percentile(frames.compactMap(\.encodeMs), 0.95).map { Bench.round($0, 1) } ?? NSNull(),
+                        "scrollMbps": Bench.round(Double(frames[1...30].map(\.bytes).reduce(0, +)) * 8 / 1e6),
+                        "staticMbps": Bench.round(Double(frames.dropFirst(31).map(\.bytes).reduce(0, +)) * 8 / StaticRefinement.window / 1e6)])
+                }
+            }
+            // Whether fewer frames buy detail during continuous motion at a constrained rate.
+            for fps in [30, 10] {
+                let frames = try run(desktop, kbps: 1000, fps: fps, stock: stock,
+                                     frames: (0..<(fps * 4)).map { (scrolled($0 * 120 / fps), $0, Double($0) / Double(fps)) })
+                cadence.append(["encoder": encoder, "fps": fps, "mbps": 1, "psnr": Bench.round(Bench.mean(frames.compactMap(\.psnr))),
+                                "qpMedian": Bench.percentile(frames.filter { $0.bytes > 0 }.map { Double($0.qp) }, 0.5) ?? -1,
+                                "dropped": frames.filter { $0.bytes == 0 }.count,
+                                "actualMbps": Bench.round(Double(frames.map(\.bytes).reduce(0, +)) * 8 / 4e6)])
+            }
         }
         print("QUALITY_BENCH " + Bench.json(["width": SyntheticDesktop.width, "height": SyntheticDesktop.height,
                                              "keyframe": keyframes, "scrollStatic": scrolls, "cadence": cadence]))
@@ -89,13 +97,13 @@ final class ScreenQualityBenchmarkTests: XCTestCase {
     /// picture the viewer would show at its time: its own decode, or the last earlier
     /// one when the encoder dropped it. PSNR runs on another queue to keep the cadence.
     private func run(_ desktop: SyntheticDesktop, kbps: UInt32, fps: Int, stock: Bool = false,
-                     frames: [(state: SyntheticDesktop.State, index: Int, time: Double)]) throws -> [(bytes: Int, qp: Int, psnr: Double?)] {
+                     frames: [(state: SyntheticDesktop.State, index: Int, time: Double)]) throws -> [(bytes: Int, qp: Int, psnr: Double?, encodeMs: Double?)] {
         let codec = try Codec(kbps: kbps, fps: fps, stock: stock)
         defer { codec.release() }
         let pool = try XCTUnwrap(SyntheticDesktop.pool())
         let queue = DispatchQueue(label: "psnr", qos: .utility)
         let lock = NSLock()
-        var results = Array(repeating: (bytes: 0, qp: -1, psnr: Double?.none), count: frames.count)
+        var results = Array(repeating: (bytes: 0, qp: -1, psnr: Double?.none, encodeMs: Double?.none), count: frames.count)
         var shown: (number: Int, luma: [UInt8], fullRange: Bool)?
         var reference: (index: Int, pixels: [UInt8])?
         func score(_ number: Int, _ luma: [UInt8], _ fullRange: Bool) {
@@ -106,7 +114,7 @@ final class ScreenQualityBenchmarkTests: XCTestCase {
                 lock.lock(); results[number].psnr = psnr; lock.unlock()
             }
         }
-        codec.encoded = { number, bytes, qp, _ in lock.lock(); results[number].bytes = bytes; results[number].qp = qp; lock.unlock() }
+        codec.encoded = { number, bytes, qp, _, ms in lock.lock(); results[number].bytes = bytes; results[number].qp = qp; results[number].encodeMs = ms; lock.unlock() }
         codec.decoded = { number, image in
             let luma = SyntheticDesktop.luma(of: image.buffer)
             lock.lock(); let previous = shown; shown = (number, luma.pixels, luma.fullRange); lock.unlock()
@@ -136,8 +144,9 @@ final class Codec {
     private let encoder: RTCVideoEncoder
     private let decoder: RTCVideoDecoder
     private let lock = NSLock()
-    private var numbers: [UInt32: Int] = [:]
-    var encoded: (_ number: Int, _ bytes: Int, _ qp: Int, _ key: Bool) -> Void = { _, _, _, _ in }
+    private var numbers: [UInt32: Int] = [:], submitted: [Int: Double] = [:]
+    /// `ms` is the encoder's latency, from submission to output.
+    var encoded: (_ number: Int, _ bytes: Int, _ qp: Int, _ key: Bool, _ ms: Double) -> Void = { _, _, _, _, _ in }
     var decoded: (_ number: Int, _ frame: RTCVideoFrame) -> Void = { _, _ in }
     init(kbps: UInt32, fps: Int, stock: Bool = false) throws {
         let factory = ScreenVideoEncoderFactory()
@@ -155,15 +164,16 @@ final class Codec {
             if let number { decoded(number, frame) }
         }
         encoder.setCallback { [unowned self] image, info in
-            lock.lock(); let number = numbers[image.timeStamp]; lock.unlock()
-            if let number { encoded(number, image.buffer.count, image.qp.intValue, image.frameType == .videoFrameKey) }
+            let now = ProcessInfo.processInfo.systemUptime
+            lock.lock(); let number = numbers[image.timeStamp], start = number.flatMap { submitted[$0] }; lock.unlock()
+            if let number, let start { encoded(number, image.buffer.count, image.qp.intValue, image.frameType == .videoFrameKey, (now - start) * 1000) }
             _ = decoder.decode(image, missingFrames: false, codecSpecificInfo: info, renderTimeMs: 0)
             return true
         }
     }
     func submit(_ buffer: CVPixelBuffer, number: Int, time: Double, key: Bool) -> Bool {
         let timestamp = UInt32(truncatingIfNeeded: Int((time * 90000).rounded()))
-        lock.lock(); numbers[timestamp] = number; lock.unlock()
+        lock.lock(); numbers[timestamp] = number; submitted[number] = ProcessInfo.processInfo.systemUptime; lock.unlock()
         let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: buffer), rotation: ._0, timeStampNs: Int64((time * 1e9).rounded()))
         frame.timeStamp = Int32(bitPattern: timestamp)
         return encoder.encode(frame, codecSpecificInfo: nil, frameTypes: [NSNumber(value: key ? 3 : 4)]) == 0

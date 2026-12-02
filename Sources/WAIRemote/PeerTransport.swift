@@ -36,7 +36,7 @@ final class PeerTransport: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDe
         for transceiver in pc.transceivers where transceiver.mediaType == .video {
             transceiver.setCodecPreferences(ScreenVideoPolicy.codecs(factory.rtpSenderCapabilities(forKind: "video").codecs))
         }
-        _ = pc.setBweMinBitrateBps(nil, currentBitrateBps: 4_000_000, maxBitrateBps: 32_000_000)
+        _ = pc.setBweMinBitrateBps(350_000, currentBitrateBps: 6_000_000, maxBitrateBps: 32_000_000)
     }
     private func startMeasurements() {
         guard PerformanceLog.enabled, statisticsTimer == nil else { return }

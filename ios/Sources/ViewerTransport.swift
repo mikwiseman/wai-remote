@@ -2,8 +2,22 @@ import Foundation
 import WebRTC
 import RemoteCore
 
+private final class PhoneVideoDecoderFactory: NSObject, RTCVideoDecoderFactory {
+    private let base = RTCDefaultVideoDecoderFactory()
+    func supportedCodecs() -> [RTCVideoCodecInfo] {
+        base.supportedCodecs().map { codec in
+            guard codec.name == "H264", let profile = codec.parameters["profile-level-id"], profile.count == 6 else { return codec }
+            var parameters = codec.parameters
+            // Match the Mac host's Level 5.2 capability so 4K desktops negotiate full detail.
+            parameters["profile-level-id"] = String(profile.prefix(4)) + "34"
+            return RTCVideoCodecInfo(name: codec.name, parameters: parameters, scalabilityModes: codec.scalabilityModes)
+        }
+    }
+    func createDecoder(_ info: RTCVideoCodecInfo) -> RTCVideoDecoder? { base.createDecoder(info) }
+}
+
 final class ViewerTransport: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
-    private let factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: RTCDefaultVideoDecoderFactory())
+    private let factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: PhoneVideoDecoderFactory())
     private var peer: RTCPeerConnection!
     private var channel: RTCDataChannel!
     private let gathering: ICEGatheringDeadline

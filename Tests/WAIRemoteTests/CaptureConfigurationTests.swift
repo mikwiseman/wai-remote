@@ -27,6 +27,8 @@ final class CaptureConfigurationTests: XCTestCase {
         let config = VideoCapture.configuration(size: CGSize(width: 1920, height: 1080), pixelScale: 1)
         XCTAssertEqual(config.minimumFrameInterval.seconds, 1.0 / 60, accuracy: 0.00001)
         XCTAssertEqual(config.pixelFormat, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        XCTAssertEqual(config.captureResolution, .best)
+        XCTAssertEqual(config.colorMatrix, CGDisplayStream.yCbCrMatrix_ITU_R_709_2)
         XCTAssertEqual(config.queueDepth, 8, "Keep the surface pool within Apple's limit while asynchronous hardware encoding retains frames.")
     }
 }

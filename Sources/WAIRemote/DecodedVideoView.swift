@@ -11,9 +11,18 @@ final class DecodedVideoView: NSView {
         wantsLayer = true
         display.videoGravity = .resizeAspect
         display.backgroundColor = NSColor.black.cgColor
+        display.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         layer = display
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let scale = window?.backingScaleFactor { display.contentsScale = scale }
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let scale = window?.backingScaleFactor { display.contentsScale = scale }
+    }
 }
 
 enum VideoSampleBuffer {

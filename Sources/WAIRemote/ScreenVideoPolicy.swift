@@ -46,8 +46,7 @@ final class ScreenVideoEncoderFactory: NSObject, RTCVideoEncoderFactory {
     private let base = RTCDefaultVideoEncoderFactory()
     func supportedCodecs() -> [RTCVideoCodecInfo] { ScreenVideoPolicy.screenCodecs(base.supportedCodecs()) }
     func createEncoder(_ info: RTCVideoCodecInfo) -> RTCVideoEncoder? {
-        PerformanceLog.record("encoder", ["implementation": "WebRTC", "lowLatency": false])
-        return base.createEncoder(info)
+        info.name == "H264" ? LowLatencyH264Encoder(codec: info) : base.createEncoder(info)
     }
 }
 
