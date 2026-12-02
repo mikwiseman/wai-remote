@@ -50,7 +50,9 @@ final class SessionInteractionTests: XCTestCase {
         try tapRenderedCenter("high-zoom")
         let beforeTwoFingerTap = try pointerEvents().count
         app.twoFingerTap()
-        XCTAssertEqual(try pointerEvents().count, beforeTwoFingerTap)
+        let rightClick = Array(try pointerEvents().dropFirst(beforeTwoFingerTap))
+        XCTAssertEqual(rightClick.map(\.action), ["down", "up"], "Two-finger tap sends a secondary click.")
+        XCTAssertEqual(rightClick.map(\.button), [2, 2])
         try tapRenderedCenter("after-two-finger-release")
 
         let beforeFit = try pointerEvents().count
@@ -133,6 +135,7 @@ final class SessionInteractionTests: XCTestCase {
     private struct Event: Decodable {
         let type: String
         let action: String?
+        let button: Int?
         let x: Double?
         let y: Double?
         let text: String?

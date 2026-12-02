@@ -207,10 +207,17 @@ struct SessionView: View {
 
     private var more: some View {
         Menu {
+            Button {
+                model.trackpadMode.toggle()
+            } label: {
+                Label(model.trackpadMode ? "Режим касания" : "Режим трекпада",
+                      systemImage: model.trackpadMode ? "hand.tap" : "rectangle.and.hand.point.up.left")
+            }
+            Divider()
             Button("Правый клик", systemImage: "contextualmenu.and.cursorarrow") { model.rightClick() }
             Button("Escape", systemImage: "escape") { model.key("Escape") }
         } label: {
-            circle("ellipsis", id: "more", enabled: model.canControl)
+            circle(model.trackpadMode ? "rectangle.and.hand.point.up.left" : "ellipsis", id: "more", enabled: model.canControl)
         }
         .disabled(!model.canControl).tint(.primary)
         .accessibilityLabel("Ещё")

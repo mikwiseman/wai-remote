@@ -78,7 +78,10 @@ final class RemoteScreenView: NSView, NSTextInputClient {
     private let ink = InkView()
     private(set) var renderer: FrameRenderer?
     private var track: RTCVideoTrack?
-    private var pointerDown = false
+    private var pressedButtons = Set<Int>()
+    private var zoom: CGFloat = 1
+    private var panOffset = CGPoint.zero
+    private var zoomRevision = 0
     private var marked = NSAttributedString(string: "")
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -87,6 +90,7 @@ final class RemoteScreenView: NSView, NSTextInputClient {
 
     init(model: MacViewerModel) {
         self.model = model
+        self.zoomRevision = model.resetZoomRevision
         super.init(frame: .zero)
         wantsLayer = true; layer?.backgroundColor = NSColor.black.cgColor
         addSubview(ink)
@@ -94,20 +98,33 @@ final class RemoteScreenView: NSView, NSTextInputClient {
         setAccessibilityLabel("Экран другого Mac. Нажмите для управления. Command Option Escape освобождает клавиатуру.")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    private var viewport: RemoteViewport {
+    private var baseViewport: RemoteViewport {
         RemoteViewport(width: bounds.width, height: bounds.height,
                        sourceWidth: Double(model.session.state?.surface.width ?? 1920),
                        sourceHeight: Double(model.session.state?.surface.height ?? 1080))
     }
+    private func clampedPan(_ proposed: CGPoint, for zoom: CGFloat) -> CGPoint {
+        guard zoom > 1.001 else { return .zero }
+        let fit = baseViewport
+        let scaledW = fit.width * zoom, scaledH = fit.height * zoom
+        let limitX = max(0, (scaledW - bounds.width) / 2)
+        let limitY = max(0, (scaledH - bounds.height) / 2)
+        return CGPoint(x: max(-limitX, min(limitX, proposed.x)),
+                       y: max(-limitY, min(limitY, proposed.y)))
+    }
+    private var videoFrame: NSRect {
+        let fit = baseViewport
+        guard zoom > 1.001 else { return NSRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height) }
+        let w = fit.width * zoom, h = fit.height * zoom
+        let clamped = clampedPan(panOffset, for: zoom)
+        return NSRect(x: (bounds.width - w) / 2 + clamped.x, y: (bounds.height - h) / 2 + clamped.y, width: w, height: h)
+    }
     override func layout() {
         super.layout()
+        panOffset = clampedPan(panOffset, for: zoom)
         let frame = videoFrame
         if let video, video.frame != frame { video.frame = frame }
         if ink.frame != frame { ink.frame = frame }
-    }
-    private var videoFrame: NSRect {
-        let fit = viewport
-        return NSRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height)
     }
     func update() {
         if track !== model.track {
@@ -130,6 +147,11 @@ final class RemoteScreenView: NSView, NSTextInputClient {
         // A brief ICE interruption can resume on the same track. Its next
         // displayed frame must dismiss the waiting overlay again.
         if !model.receivedFrame { renderer?.awaitNextFrame() }
+        if zoomRevision != model.resetZoomRevision {
+            zoomRevision = model.resetZoomRevision
+            zoom = 1; panOffset = .zero
+            needsLayout = true
+        }
         ink.referenceWidth = Double(model.session.state?.surface.width ?? 1920)
         let strokes = model.visibleStrokes
         if ink.strokes != strokes { ink.strokes = strokes }
@@ -142,7 +164,7 @@ final class RemoteScreenView: NSView, NSTextInputClient {
         renderer?.stop()
         renderer = nil; track = nil
         video?.removeFromSuperview(); video = nil
-        pointerDown = false
+        pressedButtons.removeAll(); zoom = 1; panOffset = .zero
     }
     override func updateTrackingAreas() {
         for area in trackingAreas { removeTrackingArea(area) }
@@ -150,18 +172,76 @@ final class RemoteScreenView: NSView, NSTextInputClient {
         super.updateTrackingAreas()
     }
     private func point(_ event: NSEvent, clamp: Bool = false) -> InkPoint? {
-        let local = convert(event.locationInWindow, from: nil), fit = viewport
-        if let point = fit.point(x: local.x, y: local.y) { return point }
-        guard clamp, fit.width > 0, fit.height > 0 else { return nil }
-        return InkPoint(min(1, max(0, (local.x-fit.x)/fit.width)), min(1, max(0, (local.y-fit.y)/fit.height)))
+        let local = convert(event.locationInWindow, from: nil), frame = videoFrame
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        let nx = (local.x - frame.minX) / frame.width
+        let ny = (local.y - frame.minY) / frame.height
+        if (0...1).contains(nx) && (0...1).contains(ny) { return InkPoint(nx, ny) }
+        guard clamp else { return nil }
+        return InkPoint(min(1, max(0, nx)), min(1, max(0, ny)))
+    }
+    private func followZoomedPointer(_ event: NSEvent) {
+        guard zoom > 1.001, bounds.width > 0, bounds.height > 0 else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        let fit = baseViewport
+        let limitX = max(0, (fit.width * zoom - bounds.width) / 2)
+        let limitY = max(0, (fit.height * zoom - bounds.height) / 2)
+        let fx = max(0, min(1, local.x / bounds.width))
+        let fy = max(0, min(1, local.y / bounds.height))
+        // Smooth edge-reachable pan: center stays calm, moving toward edges reveals the zoomed corner.
+        let target = CGPoint(x: (0.5 - fx) * 2 * limitX, y: (0.5 - fy) * 2 * limitY)
+        panOffset = CGPoint(x: panOffset.x + (target.x - panOffset.x) * 0.22,
+                            y: panOffset.y + (target.y - panOffset.y) * 0.22)
+        needsLayout = true
     }
     private func pointer(_ action: String, _ event: NSEvent, button: Int = 0) {
-        guard let point = point(event, clamp: pointerDown) else { return }
-        if action == "down" { window?.makeFirstResponder(self); pointerDown = true }
+        if action == "move" && pressedButtons.isEmpty { followZoomedPointer(event) }
+        guard let point = point(event, clamp: !pressedButtons.isEmpty) else { return }
+        if action == "down" { window?.makeFirstResponder(self); pressedButtons.insert(button) }
         if model.canDraw, button == 0 {
-            switch action { case "down": model.beginStroke(at: point); case "move" where pointerDown: model.appendStroke(at: point); case "up": model.endStroke(); default: break }
-        } else { model.pointer(action, at: point, button: button, modifiers: modifiers(event), clickCount: action == "down" ? event.clickCount : nil) }
-        if action == "up" { pointerDown = false }
+            if model.tool == .eraser {
+                switch action {
+                case "down": erase(at: point)
+                case "move" where pressedButtons.contains(0): erase(at: point)
+                case "up": model.finishErase()
+                default: break
+                }
+            } else {
+                switch action {
+                case "down": model.beginStroke(at: point)
+                case "move" where pressedButtons.contains(0): model.appendStroke(at: point)
+                case "up": model.endStroke()
+                default: break
+                }
+            }
+        } else {
+            model.pointer(action, at: point, button: button, modifiers: modifiers(event), clickCount: action == "down" ? event.clickCount : nil)
+        }
+        if action == "up" { pressedButtons.remove(button) }
+    }
+    private func erase(at point: InkPoint) {
+        let frame = videoFrame
+        guard frame.width > 0, frame.height > 0 else { return }
+        let p = CGPoint(x: point.x * frame.width, y: point.y * frame.height)
+        for stroke in model.strokes.reversed() where stroke.author == model.identity?.id && stroke.complete && !model.hiddenIDs.contains(stroke.id) {
+            let pts = stroke.points.map { CGPoint(x: $0.x * frame.width, y: $0.y * frame.height) }
+            let width = stroke.width * frame.width / max(1, ink.referenceWidth) * (stroke.tool == .marker ? 3 : 1)
+            let radius = 12 + width / 2
+            guard !pts.isEmpty else { continue }
+            if pts.count == 1 {
+                if hypot(p.x - pts[0].x, p.y - pts[0].y) <= radius { model.markErased(stroke.id); return }
+                continue
+            }
+            for i in 0..<(pts.count - 1) {
+                let a = pts[i], b = pts[i + 1]
+                let dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy
+                let t = len2 == 0 ? 0 : max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
+                if hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t)) <= radius {
+                    model.markErased(stroke.id)
+                    return
+                }
+            }
+        }
     }
     override func mouseDown(with event: NSEvent) { pointer("down", event) }
     override func mouseUp(with event: NSEvent) { pointer("up", event) }
@@ -170,9 +250,67 @@ final class RemoteScreenView: NSView, NSTextInputClient {
     override func rightMouseDown(with event: NSEvent) { pointer("down", event, button: 2) }
     override func rightMouseUp(with event: NSEvent) { pointer("up", event, button: 2) }
     override func rightMouseDragged(with event: NSEvent) { pointer("move", event, button: 2) }
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 { pointer("down", event, button: 1) }
+        else if event.buttonNumber == 3 { model.key("BracketLeft", modifiers: ["Meta"]) }
+        else if event.buttonNumber == 4 { model.key("BracketRight", modifiers: ["Meta"]) }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { pointer("up", event, button: 1) }
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        if event.buttonNumber == 2 { pointer("move", event, button: 1) }
+    }
+    override func magnify(with event: NSEvent) {
+        applyMagnification(event.magnification, at: convert(event.locationInWindow, from: nil))
+    }
+    func applyMagnification(_ delta: CGFloat, at local: NSPoint) {
+        guard model.connected, model.receivedFrame else { return }
+        let frame = videoFrame
+        let anchor: InkPoint = (frame.width > 0 && frame.height > 0)
+            ? InkPoint(min(1, max(0, (local.x - frame.minX) / frame.width)),
+                       min(1, max(0, (local.y - frame.minY) / frame.height)))
+            : InkPoint(0.5, 0.5)
+        let nextZoom = max(1, min(4, zoom * (1 + delta)))
+        let snappedZoom: CGFloat = nextZoom < 1.03 ? 1 : nextZoom
+        zoom = snappedZoom
+        if snappedZoom == 1 {
+            panOffset = .zero
+        } else {
+            let fit = baseViewport
+            let w = fit.width * snappedZoom, h = fit.height * snappedZoom
+            let desired = CGPoint(x: local.x - bounds.midX - (CGFloat(anchor.x) - 0.5) * w,
+                                  y: local.y - bounds.midY - (CGFloat(anchor.y) - 0.5) * h)
+            panOffset = clampedPan(desired, for: snappedZoom)
+        }
+        needsLayout = true
+        if abs(model.viewportZoom - zoom) > 0.01 { model.viewportZoom = zoom }
+    }
+    static func scrollPhaseString(_ phase: NSEvent.Phase) -> String? {
+        if phase.contains(.began) { return "began" }
+        if phase.contains(.changed) || phase.contains(.stationary) { return "changed" }
+        if phase.contains(.ended) { return "ended" }
+        if phase.contains(.cancelled) { return "cancelled" }
+        return nil
+    }
+    static func momentumPhaseString(_ phase: NSEvent.Phase) -> String? {
+        if phase.contains(.began) { return "began" }
+        if phase.contains(.changed) || phase.contains(.stationary) { return "changed" }
+        if phase.contains(.ended) || phase.contains(.cancelled) { return "ended" }
+        return nil
+    }
     override func scrollWheel(with event: NSEvent) {
-        guard let point = point(event) else { return }
-        model.pointer("scroll", at: point, dx: -Double(event.scrollingDeltaX), dy: -Double(event.scrollingDeltaY), modifiers: modifiers(event))
+        guard let point = point(event, clamp: true) else { return }
+        if event.phase == .mayBegin && event.momentumPhase.isEmpty { return }
+        let momentum = Self.momentumPhaseString(event.momentumPhase)
+        let touchPhase = momentum == nil ? Self.scrollPhaseString(event.phase) : nil
+        // Trackpad deltas are exact pixels; discrete mouse wheels report lines.
+        let scale = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
+        let dx = -Double(event.scrollingDeltaX) * scale
+        let dy = -Double(event.scrollingDeltaY) * scale
+        guard dx != 0 || dy != 0 || touchPhase != nil || momentum != nil else { return }
+        model.pointer("scroll", at: point, dx: dx, dy: dy, modifiers: modifiers(event),
+                      scrollPhase: touchPhase, momentumPhase: momentum)
     }
     private func modifiers(_ event: NSEvent) -> [String] {
         [(.command, "Meta"), (.control, "Control"), (.option, "Alt"), (.shift, "Shift")]
@@ -234,7 +372,7 @@ final class RemoteScreenView: NSView, NSTextInputClient {
         model.keyEvent(code, action: down ? "down" : "up", modifiers: modifiers(event))
     }
     override func resignFirstResponder() -> Bool {
-        model.liftHeldInput(); pointerDown = false; unmarkText()
+        model.liftHeldInput(); pressedButtons.removeAll(); unmarkText()
         return super.resignFirstResponder()
     }
     // interpretKeyEvents uses the NSResponder entry point for simple text;
@@ -267,25 +405,242 @@ final class RemoteScreenView: NSView, NSTextInputClient {
 
 struct ViewerWindowView: View {
     @ObservedObject var model: MacViewerModel
+    @State private var pulsing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ZStack {
             Color.black
             MacRemoteScreen(model: model)
+        }
+        .overlay {
             if !model.connected || !model.receivedFrame {
-                Color(nsColor: .windowBackgroundColor)
-                VStack(spacing: 16) {
-                    if model.connecting || model.connected { ProgressView() }
-                    Text(model.status).font(.title2.weight(.semibold))
-                    if !model.detail.isEmpty { Text(model.detail).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                    if !model.connecting && !model.connected {
-                        Button("Подключиться снова") { model.connect() }.buttonStyle(.borderedProminent).controlSize(.large)
-                    }
-                }.frame(maxWidth: 420).padding(32)
+                connectingOverlay
+                    .transition(.opacity)
             }
         }
+        .overlay(alignment: .bottom) {
+            if model.connected && model.receivedFrame && model.mode == .draw {
+                FloatingOverlay {
+                    ViewerDrawingDock(model: model)
+                }
+                .fixedSize()
+                .padding(.bottom, 18)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(duration: 0.35, bounce: 0.15), value: model.mode)
+        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .easeOut(duration: 0.25), value: model.receivedFrame)
         .frame(minWidth: 640, minHeight: 420)
         .alert("Не удалось вставить", isPresented: Binding(get: { model.pasteFailure != nil }, set: { if !$0 { model.pasteFailure = nil } })) {
             Button("OK") { model.pasteFailure = nil }
         } message: { Text(model.pasteFailure ?? "") }
+    }
+
+    private var connectingOverlay: some View {
+        let active = model.connecting || model.connected
+        return ZStack {
+            RemoteBackdrop(forceDark: true)
+            VStack(spacing: 0) {
+                ZStack {
+                    if active && !reduceMotion {
+                        ForEach(0..<3, id: \.self) { ring in
+                            Circle()
+                                .stroke(Brand.mint.opacity(0.36), lineWidth: 1.5)
+                                .scaleEffect(pulsing ? 2.5 : 0.9)
+                                .opacity(pulsing ? 0 : 0.85)
+                                .animation(
+                                    .easeOut(duration: 2.7)
+                                        .repeatForever(autoreverses: false)
+                                        .delay(Double(ring) * 0.9),
+                                    value: pulsing
+                                )
+                        }
+                    }
+                    Image(systemName: active ? "display" : "wifi.slash")
+                        .font(.system(size: 28, weight: .medium))
+                        .foregroundStyle(Brand.mint)
+                        .frame(width: 78, height: 78)
+                        .background(Brand.forest, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .shadow(color: Brand.forest.opacity(0.45), radius: 22, y: 8)
+                }
+                .frame(width: 78, height: 78)
+                .accessibilityHidden(true)
+
+                Text(model.computerName)
+                    .font(.system(size: 28, weight: .bold))
+                    .tracking(-0.5)
+                    .foregroundStyle(.white)
+                    .padding(.top, 36)
+
+                Text(model.status)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.top, 10)
+
+                if !model.detail.isEmpty {
+                    Text(model.detail)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .padding(.top, 6)
+                }
+
+                if !active {
+                    Button("Подключиться снова") { model.connect() }
+                        .remoteAccentButton()
+                        .controlSize(.large)
+                        .padding(.top, 26)
+                }
+            }
+            .frame(maxWidth: 420)
+            .padding(32)
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { pulsing = active }
+        .onChange(of: active) { _, nowActive in pulsing = nowActive }
+    }
+}
+
+/// Hosts a SwiftUI control in its own AppKit subview so it reliably renders and
+/// receives clicks above `RemoteScreenView`'s hardware `AVSampleBufferDisplayLayer`.
+private struct FloatingOverlay<Content: View>: NSViewRepresentable {
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let view = NSHostingView(rootView: content)
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.clear.cgColor
+        return view
+    }
+    func updateNSView(_ view: NSHostingView<Content>, context: Context) {
+        view.rootView = content
+    }
+}
+
+private struct ViewerDrawingDock: View {
+    @ObservedObject var model: MacViewerModel
+    @Namespace private var toolSelection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let tools: [DrawingTool] = [.pen, .marker, .arrow, .eraser]
+    private static let widths: [Double] = [2, 4, 8]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 2) {
+                ForEach(Self.tools) { tool in
+                    let selected = model.tool == tool
+                    Button {
+                        withAnimation(reduceMotion ? .none : .spring(duration: 0.25, bounce: 0.2)) {
+                            model.tool = tool
+                        }
+                    } label: {
+                        Image(systemName: tool.symbol)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(selected ? Brand.forest : .white)
+                            .frame(width: 34, height: 34)
+                            .background {
+                                if selected {
+                                    Circle()
+                                        .fill(Brand.mint)
+                                        .matchedGeometryEffect(id: "drawTool", in: toolSelection)
+                                }
+                            }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tool.title)
+                    .accessibilityLabel(tool.title)
+                }
+            }
+
+            dockDivider
+
+            HStack(spacing: 6) {
+                ForEach(InkStore.colors, id: \.self) { hex in
+                    let selected = model.color == hex
+                    Button {
+                        model.color = hex
+                    } label: {
+                        Circle()
+                            .fill(Brand.color(hex: hex))
+                            .frame(width: 17, height: 17)
+                            .overlay {
+                                if selected {
+                                    Circle().stroke(.white, lineWidth: 2).padding(-3)
+                                }
+                            }
+                            .frame(width: 26, height: 26)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Цвет \(hex)")
+                }
+            }
+
+            dockDivider
+
+            HStack(spacing: 2) {
+                ForEach(Self.widths, id: \.self) { value in
+                    let selected = model.width == value
+                    Button {
+                        model.width = value
+                    } label: {
+                        Circle()
+                            .fill(selected ? Brand.mint : .white.opacity(0.45))
+                            .frame(width: 5 + value * 1.1, height: 5 + value * 1.1)
+                            .frame(width: 24, height: 26)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Толщина линии")
+                    .accessibilityLabel("Толщина \(Int(value))")
+                }
+            }
+
+            dockDivider
+
+            HStack(spacing: 2) {
+                dockAction(symbol: "arrow.uturn.backward", label: "Отменить") { model.editInk("undo") }
+                dockAction(symbol: "trash", label: "Очистить все рисунки") { model.editInk("clear") }
+                Button {
+                    model.changeMode(.control)
+                } label: {
+                    Text("Готово")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Brand.forestDeep)
+                        .padding(.horizontal, 13)
+                        .frame(height: 32)
+                        .background(Brand.mint, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 4)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 46)
+        .remoteGlass(in: Capsule(), interactive: true, darkTint: true)
+        .preferredColorScheme(.dark)
+    }
+
+    private var dockDivider: some View {
+        Rectangle()
+            .fill(.white.opacity(0.18))
+            .frame(width: 1, height: 20)
+    }
+
+    private func dockAction(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

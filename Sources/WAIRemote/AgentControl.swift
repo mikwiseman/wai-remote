@@ -19,6 +19,9 @@ protocol AgentControlTarget: AnyObject {
 }
 extension MacViewerModel: AgentControlTarget {
     var agentState: HostState? { session.state }
+    func pointer(_ action: String, at point: InkPoint, button: Int, dx: Double, dy: Double, modifiers: [String], clickCount: Int?) {
+        pointer(action, at: point, button: button, dx: dx, dy: dy, modifiers: modifiers, clickCount: clickCount, scrollPhase: nil, momentumPhase: nil)
+    }
 }
 struct AgentReply {
     var body: [String: Any]

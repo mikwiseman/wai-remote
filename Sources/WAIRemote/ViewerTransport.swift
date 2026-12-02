@@ -73,6 +73,46 @@ final class ViewerTransport: NSObject, RTCPeerConnectionDelegate, RTCDataChannel
         let callback = completion; completion = nil; callback?(result)
     }
     var bufferedAmount: UInt64 { closed ? 0 : channel.bufferedAmount }
+    func sampleQuality(_ completion: @escaping (ConnectionQuality?) -> Void) {
+        guard !closed else { completion(nil); return }
+        peer.statistics { report in
+            var width = 0, height = 0, fps = 0
+            var rttMs: Int?
+            var direct = true
+            var codec = "H.264"
+            var selectedPairID: String?
+            var localCandidateID: String?
+            var remoteCandidateID: String?
+            var codecID: String?
+            for stat in report.statistics.values {
+                if stat.type == "inbound-rtp", stat.values["kind"] as? String == "video" {
+                    width = (stat.values["frameWidth"] as? NSNumber)?.intValue ?? width
+                    height = (stat.values["frameHeight"] as? NSNumber)?.intValue ?? height
+                    fps = Int(((stat.values["framesPerSecond"] as? NSNumber)?.doubleValue ?? Double(fps)).rounded())
+                    codecID = stat.values["codecId"] as? String
+                } else if stat.type == "transport" {
+                    selectedPairID = stat.values["selectedCandidatePairId"] as? String ?? selectedPairID
+                }
+            }
+            if let selectedPairID, let pair = report.statistics[selectedPairID] {
+                if let rtt = (pair.values["currentRoundTripTime"] as? NSNumber)?.doubleValue, rtt.isFinite, rtt >= 0 {
+                    rttMs = Int((rtt * 1000).rounded())
+                }
+                localCandidateID = pair.values["localCandidateId"] as? String
+                remoteCandidateID = pair.values["remoteCandidateId"] as? String
+            }
+            if let localID = localCandidateID, let local = report.statistics[localID],
+               local.values["candidateType"] as? String == "relay" { direct = false }
+            if let remoteID = remoteCandidateID, let remote = report.statistics[remoteID],
+               remote.values["candidateType"] as? String == "relay" { direct = false }
+            if let codecID, let info = report.statistics[codecID],
+               let mime = info.values["mimeType"] as? String {
+                codec = mime.replacingOccurrences(of: "video/", with: "")
+            }
+            let result = width > 0 && height > 0 ? ConnectionQuality(width: width, height: height, fps: fps, rttMs: rttMs, direct: direct, codec: codec) : nil
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
     @discardableResult func send(_ data: Data) -> Bool {
         guard !closed, channel.readyState == .open, channel.bufferedAmount < 128_000, data.count <= 32_768 else { return false }
         return channel.sendData(RTCDataBuffer(data: data, isBinary: false))

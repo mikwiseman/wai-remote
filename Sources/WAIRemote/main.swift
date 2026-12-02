@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "WAI Remote"; window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true; window.titlebarSeparatorStyle = .none
         window.contentMinSize = NSSize(width: 560, height: 480)
-        window.contentViewController = NSHostingController(rootView: ProgressView("Открываем WAI Remote…").frame(width: 640, height: 600))
+        window.contentViewController = NSHostingController(rootView: LaunchView().frame(width: 640, height: 600))
         window.center()
         if !CommandLine.arguments.contains("--background") { window.makeKeyAndOrderFront(nil) }
         makeMenus()
@@ -163,6 +163,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(); return false }
 }
 
+private struct LaunchView: View {
+    var body: some View {
+        ZStack {
+            RemoteBackdrop()
+            VStack(spacing: 16) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Brand.forest)
+                        .frame(width: 56, height: 56)
+                    BrandArrow()
+                        .stroke(Brand.mint, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 22, height: 22)
+                }
+                ProgressView()
+                    .controlSize(.small)
+                Text("Открываем WAI Remote…")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 private struct DiagnosticsView: View {
     @ObservedObject var model: HostModel
     @ObservedObject var updater: AppUpdater
@@ -193,7 +216,10 @@ private struct DiagnosticsView: View {
                     Button("Проверка мыши и клавиатуры") { model.showInputTest() }
                 }
             }
-        }.formStyle(.grouped).frame(width: 470, height: 570)
+        }
+        .formStyle(.grouped)
+        .tint(Brand.accent)
+        .frame(width: 470, height: 570)
     }
 }
 

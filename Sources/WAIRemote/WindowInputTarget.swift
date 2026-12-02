@@ -30,6 +30,7 @@ struct WindowInputTarget: Equatable {
     struct Button {
         let frame: CGRect
         let requiresMainThread: Bool
+        var isEnabled = true
         var isMenuItem = false
         var menuDocument: WindowInputTarget? = nil
         var menuDocumentWindowID: CGWindowID? { menuDocument?.windowID }
@@ -366,7 +367,7 @@ struct WindowInputTarget: Equatable {
         if pid == ProcessInfo.processInfo.processIdentifier && !Thread.isMainThread {
             return Self.onMainRunLoop { self.button(at: point, includingDisabledMenuItems: includingDisabledMenuItems, excluding: excluding) }
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.05
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.08
         guard let frame, frame.contains(point), let hit = element(at: point, deadline: deadline) else { return nil }
         let lookup = {
             self.button(climbingFrom: hit, at: point, deadline: deadline, includingDisabledMenuItems: includingDisabledMenuItems, excluding: excluding) ??
@@ -555,15 +556,22 @@ struct WindowInputTarget: Equatable {
             guard let values = Self.axValues(element, names, deadline: deadline) else { return nil }
             // AXWindow deliberately returns a sheet's parent document. The top
             // level element preserves the sheet's own WindowServer address.
-            let isMenuItem = values[0] as? String == kAXMenuItemRole
+            let role = values[0] as? String ?? ""
+            let isMenuItem = role == kAXMenuItemRole
             let enabled = values[3] as? Bool == true
-            if [kAXButtonRole, kAXMenuItemRole].contains(values[0] as? String ?? "") ||
-                includingHostedPopup && values[0] as? String == kAXPopUpButtonRole,
+            // Native controls whose AppKit tracking loops poll the physical pointer
+            // need AXPress in independent-pointer mode. Foreign popups/menu bar items
+            // press over IPC without blocking our own main run loop.
+            let isForeign = pid != ProcessInfo.processInfo.processIdentifier
+            let pressableRole = [kAXButtonRole, kAXMenuItemRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXDisclosureTriangleRole].contains(role) ||
+                (isForeign || includingHostedPopup) && role == kAXPopUpButtonRole ||
+                isForeign && role == kAXMenuBarItemRole
+            if pressableRole,
                enabled || isMenuItem && includingDisabledMenuItems,
                let bounds = Self.rect(values[1], values[2]), bounds.contains(point) {
                 var actions: CFArray?
                 guard ownsButton(element, topLevel: values[4], deadline: deadline) ||
-                        values[0] as? String == kAXMenuItemRole && ownsMenuItem(element, at: point, deadline: deadline, excluding: excluding) else { return nil }
+                        isMenuItem && ownsMenuItem(element, at: point, deadline: deadline, excluding: excluding) else { return nil }
                 let remaining = deadline - ProcessInfo.processInfo.systemUptime
                 guard remaining > 0 else { return nil }
                 AXUIElementSetMessagingTimeout(element, Float(remaining))
@@ -577,7 +585,7 @@ struct WindowInputTarget: Equatable {
                 let document = isMenuItem ? menuDocument(of: pressed, topLevel: values[4], proxyPID: actionOwner, deadline: deadline) : nil
                 return Button(frame: bounds, requiresMainThread: pid == ProcessInfo.processInfo.processIdentifier ||
                               actionOwner == ProcessInfo.processInfo.processIdentifier,
-                              isMenuItem: isMenuItem, menuDocument: document, action: {
+                              isEnabled: enabled, isMenuItem: isMenuItem, menuDocument: document, action: {
                     // Disabled menu taps keep their document provenance but must
                     // never issue AXPress or fall through to pointer delivery.
                     guard enabled else { return false }

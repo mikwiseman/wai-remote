@@ -393,6 +393,38 @@ final class WindowInputTests: XCTestCase {
         XCTAssertEqual(threads, threads.map { _ in true }, "AppKit accessibility of our own views runs on their main thread.")
     }
 
+    private final class RolePressableView: NSView {
+        var customRole: NSAccessibility.Role = .checkBox
+        var pressed: () -> Void = {}
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { customRole }
+        override func isAccessibilityEnabled() -> Bool { true }
+        override func accessibilityPerformPress() -> Bool { pressed(); return true }
+    }
+
+    @MainActor
+    func testAccessibilityPressRecognizesCheckboxesRadiosAndDisclosures() throws {
+        var presses = 0
+        let roles: [NSAccessibility.Role] = [.checkBox, .radioButton, .disclosureTriangle]
+        let (window, target, elements) = try accessible { content in
+            for (index, role) in roles.enumerated() {
+                let control = RolePressableView(frame: NSRect(x: 20 + index * 80, y: 50, width: 60, height: 60))
+                control.customRole = role; control.identifier = .init(role.rawValue)
+                control.pressed = { presses += 1 }
+                content.addSubview(control)
+            }
+        }
+        defer { window.orderOut(nil); window.close() }
+        for role in roles {
+            let element = try XCTUnwrap(elements[role.rawValue]), point = try center(element)
+            let button = try XCTUnwrap(target.button(climbingFrom: element, at: point), "\(role.rawValue) must be pressable via AXPress")
+            XCTAssertTrue(button.isEnabled)
+            XCTAssertFalse(button.isMenuItem)
+            XCTAssertTrue(button.press(if: { true }))
+        }
+        XCTAssertEqual(presses, roles.count)
+    }
+
     func testAReusedWindowNumberDoesNotGrantAccessToAnotherProcess() {
         let target = WindowInputTarget(pid: 123, windowID: 456)
         let frame = CGRect(x: 10, y: 20, width: 800, height: 600)

@@ -65,11 +65,18 @@ enum InvitationQRCode {
 
 struct InvitationCodeView: View {
     let invitation: String
+    var size: CGFloat = 196
     var body: some View {
         if let image = InvitationQRCode.image(for: invitation) {
             Image(decorative: image, scale: 1).resizable().interpolation(.none)
-                .aspectRatio(contentMode: .fit).frame(width: 224, height: 224)
-                .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                .aspectRatio(contentMode: .fit).frame(width: size, height: size)
+                .padding(10)
+                .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.08), radius: 14, y: 5)
                 .accessibilityLabel("QR-код для подключения к этому Mac")
                 .accessibilityIdentifier("invitationQRCode")
         }

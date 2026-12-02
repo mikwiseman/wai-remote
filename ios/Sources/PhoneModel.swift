@@ -32,6 +32,7 @@ final class PhoneModel: ObservableObject {
     @Published var selectedID: String?
     @Published var gestureRevision = 0
     @Published var resetZoomRevision = 0
+    @Published var trackpadMode = false
     @Published private(set) var identity: DeviceIdentity?
     private var signaling: ViewerSignaling?
     private var transport: ViewerTransport?
@@ -190,7 +191,7 @@ final class PhoneModel: ObservableObject {
         nonce = random.base64URL
         var object: [String: Any] = ["hostID": invite.hostID, "peerID": identity.id, "publicKey": identity.publicKey,
             "nonce": nonce, "expiresAt": (Date().timeIntervalSince1970 + 100) * 1000,
-            "name": String(UIDevice.current.name.prefix(40)), "sdp": sdp]
+            "name": String(UIDevice.current.name.prefix(40)), "sdp": sdp, "lateInput": true]
         if let replacingSessionID { object["replaceSessionID"] = replacingSessionID }
         let payload = try JSONSerialization.data(withJSONObject: object)
         var body = ["payload": payload.base64URL, "signature": try identity.sign(payload, domain: "wai-remote/offer/v1")]

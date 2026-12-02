@@ -242,4 +242,75 @@ final class RemoteScreenTests: XCTestCase {
         XCTAssertTrue(video.isEnabled, "Reattaching the same track must resume the renderer.")
         screen.detach()
     }
+
+    func testUnzoomedTapAllowsForgivingFifteenPointSlop() throws {
+        let (model, screen) = screen()
+        var sent: [WireMessage] = []
+        model.onTransmitForTesting = { sent.append($0) }
+        let finger = Finger(200, 200)
+        screen.touchesBegan([finger], with: nil)
+        finger.point = CGPoint(x: 211, y: 206) // ~12.5 pt drift within 15 pt unzoomed slop
+        screen.touchesMoved([finger], with: nil)
+        screen.touchesEnded([finger], with: nil)
+        let click = try XCTUnwrap(sent.first { $0.action == "down" })
+        XCTAssertEqual(click.x, 0.5, "Forgiving tap slop keeps the click at the finger's initial landing point.")
+        XCTAssertEqual(click.y, 0.5)
+        XCTAssertEqual(sent.filter { $0.type == "pointer" }.map(\.action), ["down", "up"])
+    }
+
+    func testTwoFingerTapSendsRightClick() throws {
+        let (model, screen) = screen()
+        var sent: [WireMessage] = []
+        model.onTransmitForTesting = { sent.append($0) }
+        let left = Finger(160, 200), right = Finger(240, 200)
+        screen.touchesBegan([left, right], with: TouchEvent([left, right], at: 10))
+        screen.touchesEnded([left, right], with: TouchEvent([left, right], at: 10.1))
+        let pointers = sent.filter { $0.type == "pointer" }
+        XCTAssertEqual(pointers.map(\.action), ["down", "up"])
+        XCTAssertEqual(pointers.map(\.button), [2, 2])
+        XCTAssertEqual(try XCTUnwrap(pointers.first?.x), 0.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(pointers.first?.y), 0.5, accuracy: 0.001)
+    }
+
+    func testTwoFingerScrollWorksFromPortraitLetterboxArea() throws {
+        let (model, screen) = screen(surface: CGSize(width: 1600, height: 900), viewport: CGSize(width: 390, height: 844))
+        var sent: [WireMessage] = []
+        model.onTransmitForTesting = { sent.append($0) }
+        // Start in the black letterbox area below the centered 16:9 image.
+        let left = Finger(140, 720), right = Finger(250, 720)
+        screen.touchesBegan([left, right], with: nil)
+        left.point.y -= 24; right.point.y -= 24
+        screen.touchesMoved([left, right], with: nil)
+        screen.advanceScrollForTesting(at: ProcessInfo.processInfo.systemUptime)
+        screen.touchesEnded([left, right], with: nil)
+        let scrolls = sent.filter { $0.action == "scroll" }
+        XCTAssertFalse(scrolls.isEmpty, "Scrolling from portrait letterbox space must reach the Mac.")
+    }
+
+    func testTrackpadModeGlidesCursorAndTapsAtCursorPosition() throws {
+        let (model, screen) = screen(surface: CGSize(width: 1600, height: 900), viewport: CGSize(width: 390, height: 844))
+        model.trackpadMode = true
+        screen.update()
+        var sent: [WireMessage] = []
+        model.onTransmitForTesting = { sent.append($0) }
+        // Glide from the lower letterbox area to move the virtual Mac cursor.
+        let mover = Finger(150, 700)
+        screen.touchesBegan([mover], with: TouchEvent([mover], at: 10))
+        mover.point = CGPoint(x: 210, y: 660)
+        screen.touchesMoved([mover], with: TouchEvent([mover], at: 10.05))
+        screen.touchesEnded([mover], with: TouchEvent([mover], at: 10.08))
+        let moved = try XCTUnwrap(sent.last { $0.action == "move" })
+        let movedX = try XCTUnwrap(moved.x), movedY = try XCTUnwrap(moved.y)
+        XCTAssertGreaterThan(movedX, 0.5)
+        XCTAssertLessThan(movedY, 0.5)
+        // Now tap anywhere to click where the cursor sits.
+        sent.removeAll()
+        let tapper = Finger(100, 760)
+        screen.touchesBegan([tapper], with: TouchEvent([tapper], at: 11))
+        screen.touchesEnded([tapper], with: TouchEvent([tapper], at: 11.05))
+        let clicks = sent.filter { $0.type == "pointer" }
+        XCTAssertEqual(clicks.map(\.action), ["down", "up"])
+        XCTAssertEqual(try XCTUnwrap(clicks.first?.x), movedX, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(clicks.first?.y), movedY, accuracy: 0.001)
+    }
 }

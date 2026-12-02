@@ -10,6 +10,21 @@ enum DrawingTool: String, CaseIterable, Identifiable {
     var symbol: String { switch self { case .pen: "pencil.tip"; case .marker: "highlighter"; case .arrow: "arrow.up.right"; case .eraser: "eraser"; case .select: "cursorarrow" } }
 }
 
+struct ConnectionQuality: Equatable {
+    let width: Int
+    let height: Int
+    let fps: Int
+    let rttMs: Int?
+    let direct: Bool
+    let codec: String
+    var shortLabel: String {
+        let res = width >= 3000 ? "4K" : height >= 1400 ? "QHD" : height >= 1000 ? "HD" : "\(width)×\(height)"
+        if let rttMs { return "\(res) · \(rttMs) мс" }
+        return res
+    }
+    var routeLabel: String { direct ? "Напрямую (P2P)" : "Через ретранслятор" }
+}
+
 class MacViewerModel: ObservableObject {
     @Published var invitation = ""
     @Published var invitationDraft = ""
@@ -35,10 +50,13 @@ class MacViewerModel: ObservableObject {
     @Published var selectedID: String?
     @Published var gestureRevision = 0
     @Published var resetZoomRevision = 0
+    @Published var viewportZoom: CGFloat = 1
+    @Published private(set) var quality: ConnectionQuality?
     @Published private(set) var identity: DeviceIdentity?
     private var signaling: ViewerSignaling?
     private var transport: ViewerTransport?
     private var heartbeat: Timer?
+    private var qualityTimer: Timer?
     private var timeout: Timer?
     private var retryTimer: Timer?
     private var interruptionTimer: Timer?
@@ -177,7 +195,7 @@ class MacViewerModel: ObservableObject {
                 self.nonce = random.base64URL
                 let payload = try JSONSerialization.data(withJSONObject: ["hostID": invite.hostID, "peerID": identity.id, "publicKey": identity.publicKey,
                     "nonce": self.nonce, "expiresAt": (Date().timeIntervalSince1970 + 100) * 1000,
-                    "name": String((Host.current().localizedName ?? "Mac").prefix(40)), "sdp": sdp, "localPointer": true])
+                    "name": String((Host.current().localizedName ?? "Mac").prefix(40)), "sdp": sdp, "localPointer": true, "lateInput": true])
                 var body = ["payload": payload.base64URL, "signature": try identity.sign(payload, domain: "wai-remote/offer/v1")]
                 if let secret = invite.secret { body["proof"] = DeviceIdentity.pairingProof(secret: secret, payload: payload) }
                 self.signaling?.send(["type": "offer", "body": body])
@@ -245,12 +263,13 @@ class MacViewerModel: ObservableObject {
         heartbeatAcknowledged = false
         resumeInvitation = nil
         if connected, let release = session.release(), let data = try? JSONEncoder().encode(release) { _ = transport?.send(data) }
-        attempt = UUID(); heartbeat?.invalidate(); heartbeat = nil; timeout?.invalidate(); timeout = nil
+        attempt = UUID(); heartbeat?.invalidate(); heartbeat = nil; qualityTimer?.invalidate(); qualityTimer = nil; timeout?.invalidate(); timeout = nil
         signaling?.close(); signaling = nil; transport?.close(); transport = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         connecting = false; connected = false; connectionInterrupted = false; receivedFrame = false; track = nil; session = ViewerSession()
         strokes = []; previews = [:]; snapshot = nil; hiddenIDs = []; erasedIDs = []; activeStroke = nil; selectedID = nil
         answerAccepted = false; offerStarted = false; gestureRevision += 1; heldKeys = []; heldButtons = []
+        viewportZoom = 1; resetZoomRevision += 1; quality = nil
         currentInvite = nil; pendingMeasurements.removeAll(); hostMeasures = false; pasteFailure = nil
         if !message.isEmpty { status = message; detail = "" }
     }
@@ -309,6 +328,9 @@ class MacViewerModel: ObservableObject {
                             self.recover(message: "Восстанавливаем соединение…", cause: "heartbeat-timeout")
                         } else { _ = self.send("heartbeat") }
                     }
+                    qualityTimer = Timer.connectionTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+                        self?.sampleConnectionQuality()
+                    }
                 }
                 status = mode == .paused ? "Владелец Mac приостановил управление" : m["lab"] as? Bool == true ? "Проверочный экран" : "Подключено"
                 transport?.clipboard.onPasteFailure = { [weak self] message in self?.pasteFailure = message }
@@ -341,17 +363,26 @@ class MacViewerModel: ObservableObject {
             }
         } catch { disconnect(message: "Не удалось продолжить соединение. Подключитесь снова.") }
     }
+    private func sampleConnectionQuality() {
+        guard connected, let transport else { return }
+        transport.sampleQuality { [weak self] next in
+            guard let self, self.connected, let next, self.quality != next else { return }
+            self.quality = next
+        }
+    }
     func changeMode(_ mode: RemoteMode) { liftHeldInput(); _ = transmit(session.changeMode(mode)); selectedID = nil }
     func changeTool(_ value: DrawingTool) { cancelGesture(notify: true); tool = value; selectedID = nil }
-    func pointer(_ action: String, at point: InkPoint, button: Int = 0, dx: Double = 0, dy: Double = 0, modifiers: [String] = [], clickCount: Int? = nil) {
+    func pointer(_ action: String, at point: InkPoint, button: Int = 0, dx: Double = 0, dy: Double = 0, modifiers: [String] = [], clickCount: Int? = nil,
+                 scrollPhase: String? = nil, momentumPhase: String? = nil) {
         // Ending a held button needs no control: it can only release.
         guard action == "up" ? heldButtons.remove(button) != nil : canControl else { return }; lastCursor = point
         // A congested channel would queue stale positions ahead of the next click
         // and then fail a send, forcing a reconnect. Hover can skip a beat.
         if action == "move" && outgoingBytes > 16_384 { return }
-        if send("pointer", edit: { $0.action = action; $0.x = point.x; $0.y = point.y; $0.button = button; $0.deltaX = min(2000, max(-2000, dx)); $0.deltaY = min(2000, max(-2000, dy)); $0.modifiers = modifiers; $0.clickCount = clickCount }),
+        if send("pointer", edit: { $0.action = action; $0.x = point.x; $0.y = point.y; $0.button = button; $0.deltaX = min(2000, max(-2000, dx)); $0.deltaY = min(2000, max(-2000, dy)); $0.modifiers = modifiers; $0.clickCount = clickCount; $0.scrollPhase = scrollPhase; $0.momentumPhase = momentumPhase }),
            action == "down" { heldButtons.insert(button) }
     }
+    func resetZoom() { viewportZoom = 1; resetZoomRevision += 1 }
     func rightClick() { pointer("down", at: lastCursor, button: 2); pointer("up", at: lastCursor, button: 2) }
     func keyEvent(_ key: String, action: String, modifiers: [String] = []) {
         guard action == "up" ? heldKeys.remove(key) != nil : canControl else { return }

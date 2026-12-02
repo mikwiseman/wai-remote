@@ -452,4 +452,52 @@ final class RemoteScreenTests: XCTestCase {
         await fulfillment(of: [resumed], timeout: 2)
         XCTAssertTrue(model.receivedFrame)
     }
+
+    func testScrollPhaseAndMomentumStringsMapTrackpadGestures() {
+        XCTAssertEqual(RemoteScreenView.scrollPhaseString(.began), "began")
+        XCTAssertEqual(RemoteScreenView.scrollPhaseString(.changed), "changed")
+        XCTAssertEqual(RemoteScreenView.scrollPhaseString(.stationary), "changed")
+        XCTAssertEqual(RemoteScreenView.scrollPhaseString(.ended), "ended")
+        XCTAssertEqual(RemoteScreenView.scrollPhaseString(.cancelled), "cancelled")
+        XCTAssertNil(RemoteScreenView.scrollPhaseString([]))
+        XCTAssertEqual(RemoteScreenView.momentumPhaseString(.began), "began")
+        XCTAssertEqual(RemoteScreenView.momentumPhaseString(.changed), "changed")
+        XCTAssertEqual(RemoteScreenView.momentumPhaseString(.ended), "ended")
+        XCTAssertEqual(RemoteScreenView.momentumPhaseString(.cancelled), "ended")
+        XCTAssertNil(RemoteScreenView.momentumPhaseString([]))
+    }
+
+    func testMiddleClickAndSideMouseButtonsReachRemote() throws {
+        let model = InputRecorder(identity: DeviceIdentity())
+        let screen = RemoteScreenView(model: model)
+        screen.frame = NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        func otherMouse(_ type: CGEventType, button: Int64) throws -> NSEvent {
+            let cg = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 100, y: 100), mouseButton: .center))
+            cg.setIntegerValueField(.mouseEventButtonNumber, value: button)
+            return try XCTUnwrap(NSEvent(cgEvent: cg))
+        }
+        screen.otherMouseDown(with: try otherMouse(.otherMouseDown, button: 2))
+        screen.otherMouseUp(with: try otherMouse(.otherMouseUp, button: 2))
+        screen.otherMouseDown(with: try otherMouse(.otherMouseDown, button: 3))
+        screen.otherMouseDown(with: try otherMouse(.otherMouseDown, button: 4))
+        XCTAssertEqual(model.sent, [
+            "pointer 1 down", "pointer 1 up",
+            "key BracketLeft down", "key BracketLeft up",
+            "key BracketRight down", "key BracketRight up"
+        ])
+    }
+
+    func testPinchToZoomUpdatesViewportZoomAndResetReturnsToFit() {
+        let model = InputRecorder(identity: DeviceIdentity())
+        model.connected = true
+        model.receivedFrame = true
+        let screen = RemoteScreenView(model: model)
+        screen.frame = NSRect(x: 0, y: 0, width: 1200, height: 780)
+        screen.layoutSubtreeIfNeeded()
+        screen.applyMagnification(0.5, at: NSPoint(x: 600, y: 390))
+        XCTAssertEqual(model.viewportZoom, 1.5, accuracy: 0.01)
+        model.resetZoom()
+        screen.update()
+        XCTAssertEqual(model.viewportZoom, 1.0, accuracy: 0.01)
+    }
 }

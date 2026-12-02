@@ -124,6 +124,8 @@ private final class InjectedEvents {
     private var clickSequence = ClickSequence()
     private var clickCounts: [Int: Int] = [:]
     private var windowButton: WindowInputTarget.Button?
+    private var windowButtonStart = CGPoint.zero
+    private var windowButtonModifiers: [String] = []
     private var windowGesture: Int64 = 1
     private var scroll = ScrollEventBuilder()
     private var scrollDestination = InputDestination.unavailable
@@ -186,11 +188,34 @@ private final class InjectedEvents {
             }
             if action == "up", b == 0, let pressed = windowButton {
                 windowButton = nil
-                outcome = pressed.frame.contains(p) && pressed.press(if: isCurrent) ? .axPress : isCurrent() ? .noTarget : .cancelled
+                let within = pressed.frame.insetBy(dx: -4, dy: -4).contains(p)
+                if within && pressed.press(if: isCurrent) {
+                    outcome = .axPress
+                    return
+                }
+                if !isCurrent() { outcome = .cancelled; return }
+                // Disabled menu items never fall through to pointer delivery.
+                // Enabled non-menu controls fall back to a normal click if AXPress failed.
+                guard within, pressed.isEnabled, !pressed.isMenuItem else { outcome = .noTarget; return }
+                windowGesture = Int64(DispatchTime.now().uptimeNanoseconds)
+                let downEvent = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: windowButtonStart, mouseButton: .left)
+                downEvent?.flags = Self.flags(windowButtonModifiers)
+                downEvent?.setIntegerValueField(.mouseEventClickState, value: 1)
+                if destination.window != nil { downEvent?.setIntegerValueField(CGEventField(rawValue: 58)!, value: windowGesture) }
+                downEvent?.setDoubleValueField(.mouseEventPressure, value: 1)
+                post(downEvent, hover: hovered != windowButtonStart, activating: false)
+                let upEvent = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)
+                upEvent?.flags = Self.flags(m.modifiers ?? [])
+                upEvent?.setIntegerValueField(.mouseEventClickState, value: 1)
+                if destination.window != nil { upEvent?.setIntegerValueField(CGEventField(rawValue: 58)!, value: windowGesture) }
+                upEvent?.setDoubleValueField(.mouseEventPressure, value: 0)
+                post(upEvent, hover: false, activating: false)
+                hovered = p
                 return
             }
             if action == "down", b == 0 {
-                let eligible = keys.isEmpty && buttons.isEmpty && (m.modifiers ?? []).isEmpty
+                let singleClick = (m.clickCount ?? 1) <= 1
+                let eligible = singleClick && keys.isEmpty && buttons.isEmpty && (m.modifiers ?? []).isEmpty
                 let lookupStarted = ProcessInfo.processInfo.systemUptime
                 let control = eligible || independentPointer ?
                     destination.window?.button(at: p, includingDisabledMenuItems: true, excluding: excludedWindows) : nil
@@ -208,12 +233,32 @@ private final class InjectedEvents {
                 if let pressed {
                     if activating { _ = destination.window?.activateForDesktopClick(at: p, if: isCurrent) }
                     guard isCurrent() else { outcome = .cancelled; return }
-                    windowButton = pressed; outcome = .axPress; return
+                    windowButton = pressed
+                    windowButtonStart = p
+                    windowButtonModifiers = m.modifiers ?? []
+                    outcome = .axPress
+                    return
                 }
             }
-            if windowButton != nil {
-                if action == "move" { return }
-                windowButton = nil
+            if let armed = windowButton {
+                if action == "move" {
+                    // Pulling past 6 pt means the user is dragging (e.g. a browser tab or slider),
+                    // not clicking. Promote smoothly into a real mouse drag.
+                    guard !armed.isMenuItem, hypot(p.x - windowButtonStart.x, p.y - windowButtonStart.y) > 6 else { return }
+                    windowButton = nil
+                    buttons.insert(0)
+                    windowGesture = Int64(DispatchTime.now().uptimeNanoseconds)
+                    clickCounts[0] = 1
+                    let downEvent = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: windowButtonStart, mouseButton: .left)
+                    downEvent?.flags = Self.flags(windowButtonModifiers)
+                    downEvent?.setIntegerValueField(.mouseEventClickState, value: 1)
+                    if destination.window != nil { downEvent?.setIntegerValueField(CGEventField(rawValue: 58)!, value: windowGesture) }
+                    downEvent?.setDoubleValueField(.mouseEventPressure, value: 1)
+                    post(downEvent, hover: hovered != windowButtonStart, activating: false)
+                    hovered = windowButtonStart
+                } else {
+                    windowButton = nil
+                }
             }
             let button: CGMouseButton = b == 2 ? .right : b == 1 ? .center : .left
             let down: CGEventType = b == 2 ? .rightMouseDown : b == 1 ? .otherMouseDown : .leftMouseDown
