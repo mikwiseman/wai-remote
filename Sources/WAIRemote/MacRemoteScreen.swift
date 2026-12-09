@@ -444,7 +444,6 @@ final class RemoteScreenView: NSView, NSTextInputClient {
 
 struct ViewerWindowView: View {
     @ObservedObject var model: MacViewerModel
-    @State private var pulsing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -468,8 +467,8 @@ struct ViewerWindowView: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(duration: 0.35, bounce: 0.15), value: model.mode)
-        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .easeOut(duration: 0.25), value: model.receivedFrame)
+        .animation(reduceMotion ? .easeInOut(duration: 0.14) : Bauspiel.Motion.move, value: model.mode)
+        .animation(reduceMotion ? .easeInOut(duration: 0.14) : Bauspiel.Motion.quick, value: model.receivedFrame)
         .frame(minWidth: 640, minHeight: 420)
         .alert("Не удалось вставить", isPresented: Binding(get: { model.pasteFailure != nil }, set: { if !$0 { model.pasteFailure = nil } })) {
             Button("OK") { model.pasteFailure = nil }
@@ -481,79 +480,61 @@ struct ViewerWindowView: View {
         return ZStack {
             RemoteBackdrop(forceDark: true)
             VStack(spacing: 0) {
-                ZStack {
-                    if active && !reduceMotion {
-                        ForEach(0..<3, id: \.self) { ring in
-                            Circle()
-                                .stroke(Brand.mint.opacity(0.36), lineWidth: 1.5)
-                                .scaleEffect(pulsing ? 2.5 : 0.9)
-                                .opacity(pulsing ? 0 : 0.85)
-                                .animation(
-                                    .easeOut(duration: 2.7)
-                                        .repeatForever(autoreverses: false)
-                                        .delay(Double(ring) * 0.9),
-                                    value: pulsing
-                                )
-                        }
-                    }
-                    Image(systemName: active ? "display" : (model.connectionBusy ? "display.2" : "wifi.slash"))
-                        .font(.system(size: 28, weight: .medium))
-                        .foregroundStyle(Brand.mint)
-                        .frame(width: 78, height: 78)
-                        .background(Brand.forest, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .shadow(color: Brand.forest.opacity(0.45), radius: 22, y: 8)
-                }
-                .frame(width: 78, height: 78)
-                .accessibilityHidden(true)
+                RemoteBrandMark(size: 64)
+                    .padding(.bottom, 28)
 
                 Text(model.computerName)
-                    .font(.system(size: 28, weight: .bold))
-                    .tracking(-0.5)
-                    .foregroundStyle(.white)
-                    .padding(.top, 34)
+                    .bauspiel(Bauspiel.Typography.display)
+                    .foregroundStyle(Bauspiel.Palette.ink)
 
-                Text(model.status)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.top, 10)
+                HStack(spacing: 10) {
+                    if active {
+                        WorkingDots(dotSize: 6)
+                    } else if model.connectionBusy {
+                        NeedsSign(size: 18)
+                    } else {
+                        LiveSign(color: Bauspiel.Palette.grey, size: 8)
+                    }
+                    LabelText(model.status, role: Bauspiel.Typography.heading)
+                        .foregroundStyle(Bauspiel.Palette.ink)
+                }
+                .padding(.top, 12)
 
                 if !model.detail.isEmpty {
                     Text(model.detail)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .bauspiel(Bauspiel.Typography.note)
+                        .foregroundStyle(Bauspiel.Palette.grey)
                         .multilineTextAlignment(.center)
-                        .lineSpacing(3)
-                        .padding(.top, 6)
+                        .padding(.top, 8)
                 }
 
                 if model.connectionBusy {
-                    GlassGroup(spacing: 10) {
-                        HStack(spacing: 10) {
-                            Button("Отменить") { model.disconnect() }
-                                .remoteSecondaryButton()
-                                .controlSize(.large)
-                            Button(model.canSwitchConnection ? "Подключиться здесь" : "Повторить") {
-                                if model.canSwitchConnection { model.switchConnection() }
-                                else { model.retryConnection() }
-                            }
-                            .remoteAccentButton()
-                            .controlSize(.large)
+                    HStack(spacing: 14) {
+                        Button { model.disconnect() } label: {
+                            LabelText("Отменить")
                         }
+                        .remoteQuietButton()
+                        Button {
+                            if model.canSwitchConnection { model.switchConnection() }
+                            else { model.retryConnection() }
+                        } label: {
+                            LabelText(model.canSwitchConnection ? "Подключиться здесь" : "Повторить")
+                        }
+                        .remotePrimaryButton()
                     }
-                    .padding(.top, 26)
+                    .padding(.top, 24)
                 } else if !active {
-                    Button("Подключиться снова") { model.connect() }
-                        .remoteAccentButton()
-                        .controlSize(.large)
-                        .padding(.top, 26)
+                    Button { model.connect() } label: {
+                        LabelText("Подключиться снова")
+                    }
+                    .remotePrimaryButton()
+                    .padding(.top, 24)
                 }
             }
             .frame(maxWidth: 420)
             .padding(32)
         }
         .preferredColorScheme(.dark)
-        .onAppear { pulsing = active }
-        .onChange(of: active) { _, nowActive in pulsing = nowActive }
     }
 }
 
@@ -573,7 +554,7 @@ private struct FloatingOverlay<Content: View>: NSViewRepresentable {
     }
 }
 
-/// Optional Liquid Glass drawing bar — appears only when the user enables annotation.
+/// Optional Liquid Glass drawing capsule with Bauhaus tool blocks — appears only when annotating.
 private struct ViewerDrawingDock: View {
     @ObservedObject var model: MacViewerModel
     @Namespace private var toolSelection
@@ -586,26 +567,26 @@ private struct ViewerDrawingDock: View {
     var body: some View {
         GlassGroup(spacing: 10) {
             HStack(spacing: 6) {
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
                     ForEach(Self.tools) { tool in
                         let selected = model.tool == tool
                         Button {
-                            withAnimation(reduceMotion ? .none : .spring(duration: 0.25, bounce: 0.2)) {
+                            withAnimation(reduceMotion ? .none : Bauspiel.Motion.slide) {
                                 model.tool = tool
                             }
                         } label: {
                             Image(systemName: tool.symbol)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(selected ? Brand.forest : .white)
-                                .frame(width: 34, height: 34)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(selected ? Bauspiel.Palette.onInk : Bauspiel.Palette.ink)
+                                .frame(width: 30, height: 30)
                                 .background {
                                     if selected {
-                                        Circle()
-                                            .fill(Brand.mint)
+                                        RoundedRectangle(cornerRadius: Bauspiel.Radius.block, style: .continuous)
+                                            .fill(Bauspiel.Palette.ink)
                                             .matchedGeometryEffect(id: "drawTool", in: toolSelection)
                                     }
                                 }
-                                .contentShape(Circle())
+                                .contentShape(RoundedRectangle(cornerRadius: Bauspiel.Radius.block, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .help(tool.title)
@@ -627,33 +608,34 @@ private struct ViewerDrawingDock: View {
                     }
                 } label: {
                     Circle()
-                        .fill(Brand.color(hex: model.color))
-                        .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1.8))
+                        .fill(Bauspiel.Palette.color(hex: model.color))
+                        .overlay(Circle().stroke(Bauspiel.Palette.ink.opacity(0.9), lineWidth: 1.5))
                         .frame(width: 11 + model.width * 1.1, height: 11 + model.width * 1.1)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 30, height: 30)
                         .contentShape(Circle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 32, height: 32)
+                .frame(width: 30, height: 30)
                 .help("Цвет и толщина")
                 .accessibilityLabel("Цвет и толщина")
 
-                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18)
+                Rectangle().fill(Bauspiel.Palette.edge.opacity(0.4)).frame(width: 1, height: 16)
 
                 dockAction(symbol: "arrow.uturn.backward", label: "Отменить") { model.editInk("undo") }
                 dockAction(symbol: "trash", label: "Очистить рисунки") { model.editInk("clear") }
 
-                Button("Готово") {
+                Button {
                     model.changeMode(.control)
+                } label: {
+                    LabelText("Готово")
                 }
-                .remoteAccentButton()
-                .controlSize(.regular)
+                .remotePrimaryButton()
                 .padding(.leading, 2)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 46)
-            .remoteGlass(in: Capsule(), interactive: true, darkTint: true)
+            .padding(.horizontal, 10)
+            .frame(height: Bauspiel.Size.capsuleHeight)
+            .glassBlock(.capsule, interactive: true, darkOverVideo: true)
         }
         .preferredColorScheme(.dark)
     }
@@ -661,10 +643,10 @@ private struct ViewerDrawingDock: View {
     private func dockAction(symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
-                .frame(width: 32, height: 32)
-                .contentShape(Circle())
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Bauspiel.Palette.ink)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(label)

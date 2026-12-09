@@ -135,10 +135,15 @@ struct KeyboardBar: View {
             .accessibilityShowsLargeContentViewer { Text(title) }
     }
     private func label(_ title: String, selected: Bool) -> some View {
-        Text(title).font(.system(size: 16, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(selected ? Brand.forest : .primary)
+        Text(title).bauspiel(Bauspiel.Typography.labelCompact).lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(selected ? Bauspiel.Palette.onInk : Bauspiel.Palette.ink)
             .frame(minWidth: 28, maxWidth: 40, minHeight: 36)
-            .background { if selected { Capsule().fill(Brand.mint) } }
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: Bauspiel.Radius.block, style: .continuous)
+                        .fill(Bauspiel.Palette.ink)
+                }
+            }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
     }

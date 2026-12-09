@@ -219,19 +219,10 @@ private struct LaunchView: View {
         ZStack {
             RemoteBackdrop()
             VStack(spacing: 16) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Brand.forest)
-                        .frame(width: 56, height: 56)
-                    BrandArrow()
-                        .stroke(Brand.mint, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-                        .frame(width: 22, height: 22)
-                }
-                ProgressView()
-                    .controlSize(.small)
-                Text("Открываем WAI Remote…")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
+                RemoteBrandMark(size: 52)
+                WorkingDots(dotSize: 6)
+                LabelText("Открываем WAI Remote")
+                    .foregroundStyle(Bauspiel.Palette.grey)
             }
         }
     }
@@ -241,39 +232,177 @@ private struct DiagnosticsView: View {
     @ObservedObject var model: HostModel
     @ObservedObject var updater: AppUpdater
     @AppStorage("performanceDiagnostics") private var diagnosticsEnabled = false
+    @State private var showDiagnostics = false
+    @FocusState private var gatewayFocused: Bool
+
     var body: some View {
-        Form {
-            Section("Управление вашим Mac") {
-                Toggle("Независимая мышь", isOn: $model.independentPointerPreferred)
-                    .accessibilityIdentifier("independentPointerPreferred")
-                Text("По умолчанию выключена — удалённое управление работает с Dock, меню и всеми приложениями. Включите, если хотите оставить свою мышь свободной.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Обновления") {
-                LabeledContent("Версия", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
-                Toggle("Проверять автоматически", isOn: Binding(get: { updater.automaticChecksEnabled }, set: { updater.automaticChecksEnabled = $0 }))
-                if let failure = updater.startupFailure { Text(failure).font(.callout).foregroundStyle(.red) }
-                Button("Проверить обновления…") { updater.check() }.disabled(!updater.canCheckForUpdates && updater.startupFailure == nil)
-            }
-            Section {
-                DisclosureGroup("Диагностика") {
-                    Toggle("Локальный журнал диагностики", isOn: $diagnosticsEnabled)
-                    Text("Только времена, счётчики и причины сбоев. Без текста, нажатых клавиш, изображения экрана и содержимого буфера. Ничего не отправляется автоматически. Изменение применится после перезапуска приложения.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    TextField("Сервер подключения", text: $model.gateway).disabled(model.sharing || model.starting)
-                    Text("Для собственного сервера или проверки соединения.").font(.caption).foregroundStyle(.secondary)
-                    Button("Проверка изображения") { model.start(lab: true) }.disabled(model.sharing || model.starting)
-                    Button("Проверка мыши и клавиатуры") { model.showInputTest() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                LabelText("Настройки", role: Bauspiel.Typography.display)
+                    .foregroundStyle(Bauspiel.Palette.ink)
+                    .padding(.top, 8)
+
+                section("Управление этим Mac", footer: "По умолчанию выключена — удалённое управление работает с Dock, меню и всеми приложениями. Включите, если хотите оставить свою мышь свободной.") {
+                    HStack(spacing: 12) {
+                        BlockIconBadge(symbol: "cursorarrow.motionlines")
+                        Text("Независимая мышь")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Bauspiel.Palette.ink)
+                        Spacer()
+                        Toggle("Независимая мышь", isOn: $model.independentPointerPreferred)
+                            .toggleStyle(BlockSwitchStyle())
+                            .accessibilityIdentifier("independentPointerPreferred")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+
+                section("Обновления") {
+                    HStack(spacing: 12) {
+                        BlockIconBadge(symbol: "arrow.down.circle")
+                        Text("Версия")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Bauspiel.Palette.ink)
+                        Spacer()
+                        Text("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
+                            .bauspiel(Bauspiel.Typography.meta)
+                            .foregroundStyle(Bauspiel.Palette.grey)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+
+                    BlockDivider(inset: 52)
+
+                    HStack(spacing: 12) {
+                        BlockIconBadge(symbol: "clock.arrow.circlepath")
+                        Text("Проверять автоматически")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Bauspiel.Palette.ink)
+                        Spacer()
+                        Toggle("Проверять автоматически", isOn: Binding(get: { updater.automaticChecksEnabled }, set: { updater.automaticChecksEnabled = $0 }))
+                            .toggleStyle(BlockSwitchStyle())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+
+                    if let failure = updater.startupFailure {
+                        BlockDivider(inset: 16)
+                        HStack(spacing: 10) {
+                            NeedsSign(size: 16)
+                            Text(failure)
+                                .bauspiel(Bauspiel.Typography.note)
+                                .foregroundStyle(Bauspiel.Palette.ink)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                    }
+
+                    BlockDivider(inset: 16)
+
+                    HStack {
+                        Spacer()
+                        Button { updater.check() } label: {
+                            LabelText("Проверить обновления")
+                        }
+                        .remoteSoftButton()
+                        .disabled(!updater.canCheckForUpdates && updater.startupFailure == nil)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+
+                VStack(alignment: .leading, spacing: 0) {
+                    DisclosureGroup(isExpanded: $showDiagnostics) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            BlockDivider(inset: 0)
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Локальный журнал диагностики")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(Bauspiel.Palette.ink)
+                                    Text("Только времена, счётчики и причины сбоев. Без текста, клавиш, экрана и буфера. Применится после перезапуска.")
+                                        .bauspiel(Bauspiel.Typography.note)
+                                        .foregroundStyle(Bauspiel.Palette.grey)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 12)
+                                Toggle("Локальный журнал диагностики", isOn: $diagnosticsEnabled)
+                                    .toggleStyle(BlockSwitchStyle())
+                            }
+
+                            BlockDivider(inset: 0)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Сервер подключения")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Bauspiel.Palette.grey)
+                                FieldBlock(focused: gatewayFocused) {
+                                    TextField("https://waiwai.is/remote/connect", text: $model.gateway)
+                                        .textFieldStyle(.plain)
+                                        .bauspiel(Bauspiel.Typography.body)
+                                        .focused($gatewayFocused)
+                                        .disabled(model.sharing || model.starting)
+                                }
+                                Text("Для собственного сервера или проверки соединения.")
+                                    .bauspiel(Bauspiel.Typography.note)
+                                    .foregroundStyle(Bauspiel.Palette.grey)
+                            }
+
+                            HStack(spacing: 8) {
+                                Button { model.start(lab: true) } label: {
+                                    LabelText("Проверка изображения")
+                                }
+                                .remoteSoftButton()
+                                .disabled(model.sharing || model.starting)
+
+                                Button { model.showInputTest() } label: {
+                                    LabelText("Проверка мыши и клавиш")
+                                }
+                                .remoteSoftButton()
+                            }
+                        }
+                        .padding(.top, 10)
+                    } label: {
+                        LabelText("Диагностика")
+                            .foregroundStyle(Bauspiel.Palette.ink)
+                    }
+                    .contentBlock(padding: 14)
                 }
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .formStyle(.grouped)
-        .tint(Brand.accent)
+        .background(Bauspiel.Palette.page)
+        .tint(Bauspiel.Palette.ink)
         .frame(width: 470, height: 570)
+    }
+
+    private func section<Content: View>(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            LabelText(title, role: Bauspiel.Typography.smallLabel)
+                .foregroundStyle(Bauspiel.Palette.grey)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 8)
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .groupedBlock()
+            if let footer {
+                Text(footer)
+                    .bauspiel(Bauspiel.Typography.note)
+                    .foregroundStyle(Bauspiel.Palette.grey)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 8)
+            }
+        }
     }
 }
 
 MainActor.assumeIsolated {
+    Bauspiel.registerFonts()
     ScreenVideoPolicy.initializeWebRTC()
     let app = NSApplication.shared
     let delegate = AppDelegate()

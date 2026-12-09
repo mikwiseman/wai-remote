@@ -3,55 +3,57 @@ import SwiftUI
 /// While the Mac answers (or its owner approves), nothing else competes for attention.
 struct ConnectingView: View {
     @ObservedObject var model: PhoneModel
-    @State private var pulsing = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            HomeBackdrop()
+            RemoteBackdrop()
             GeometryReader { geometry in
                 ScrollView {
                     VStack(spacing: 0) {
-                        Spacer(minLength: 24)
-                        ZStack {
-                            if !reduceMotion && !model.connectionBusy {
-                                ForEach(0..<3, id: \.self) { ring in
-                                    Circle().stroke(Brand.accent.opacity(0.4), lineWidth: 1.5)
-                                        .scaleEffect(pulsing ? 2.6 : 0.9).opacity(pulsing ? 0 : 0.9)
-                                        .animation(.easeOut(duration: 2.7).repeatForever(autoreverses: false).delay(Double(ring) * 0.9), value: pulsing)
-                                }
-                            }
-                            Image(systemName: "display")
-                                .font(.system(size: 30, weight: .medium)).foregroundStyle(Brand.mint)
-                                .frame(width: 84, height: 84)
-                                .background(Brand.forest, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        }
-                        .frame(width: 84, height: 84).accessibilityHidden(true)
-                        Text(model.computerName)
-                            .font(.largeTitle.bold()).tracking(-0.5)
-                            .padding(.top, model.connectionBusy ? 32 : 64)
-                        Text(model.status)
-                            .font(.headline).padding(.top, 10)
-                        Text(model.detail)
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .padding(.top, 6)
                         Spacer(minLength: 32)
+                        RemoteBrandMark(size: 76)
+                            .padding(.bottom, 32)
+
+                        Text(model.computerName)
+                            .bauspiel(Bauspiel.Typography.display)
+                            .foregroundStyle(Bauspiel.Palette.ink)
+
+                        HStack(spacing: 10) {
+                            if model.connectionBusy {
+                                NeedsSign(size: 20)
+                            } else {
+                                WorkingDots(dotSize: 7)
+                            }
+                            LabelText(model.status, role: Bauspiel.Typography.heading)
+                                .foregroundStyle(Bauspiel.Palette.ink)
+                        }
+                        .padding(.top, 14)
+
+                        if !model.detail.isEmpty {
+                            Text(model.detail)
+                                .bauspiel(Bauspiel.Typography.note)
+                                .foregroundStyle(Bauspiel.Palette.grey)
+                                .padding(.top, 8)
+                        }
+
+                        Spacer(minLength: 36)
+
                         if model.connectionBusy {
                             Button {
                                 if model.canSwitchConnection { model.switchConnection() }
                                 else { model.retryConnection() }
                             } label: {
-                                Text(model.canSwitchConnection ? "Подключиться здесь" : "Повторить")
-                                    .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                                LabelText(model.canSwitchConnection ? "Подключиться здесь" : "Повторить")
                             }
-                            .remotePrimaryButton().tint(Brand.accent).foregroundStyle(Brand.onAccent)
-                            .controlSize(.large).accessibilityIdentifier("retryBusyConnection")
-                            .padding(.bottom, 12)
+                            .remotePrimaryButton(wide: true)
+                            .accessibilityIdentifier("retryBusyConnection")
+                            .padding(.bottom, 16)
                         }
+
                         Button { model.disconnect(message: HomeView.idleStatus) } label: {
-                            Text("Отменить").frame(minWidth: 140, minHeight: 32)
+                            LabelText("Отменить")
                         }
-                        .glassButton().controlSize(.large)
+                        .remoteQuietButton()
                     }
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 480, minHeight: max(0, geometry.size.height - 64))
@@ -60,7 +62,5 @@ struct ConnectingView: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
-        .onAppear { pulsing = !model.connectionBusy }
-        .onChange(of: model.connectionBusy) { _, busy in pulsing = !busy }
     }
 }

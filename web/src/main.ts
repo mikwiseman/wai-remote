@@ -39,38 +39,38 @@ let addingNew = savedComputers.length === 0;
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <section id="welcome" class="welcome">
     <header class="wordmark">
-      <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 14L14 2M4 2H14V12"/></svg></div>
-      <span>WAI Remote</span>
+      <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 19L16 8M7 8H16V17"/><circle cx="19" cy="5" r="2.4" class="mark-dot"/></svg></div>
+      <span>wai remote</span>
     </header>
     <div id="emptyHero" class="hero">
-      <div class="brand-mark-lg" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 21L21 3M5 3H21V19"/></svg></div>
-      <h1>Ваш Mac. Под рукой.</h1>
+      <div class="brand-mark-lg" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 19L16 8M7 8H16V17"/><circle cx="19" cy="5" r="2.2" class="mark-dot"/></svg></div>
+      <h1>ваш Mac. под рукой.</h1>
       <p class="subtitle">Подключитесь один раз — потом достаточно одного нажатия.</p>
     </div>
     <div id="savedSection" class="hidden">
       <div class="section-head">
-        <h1>Компьютеры</h1>
-        <button id="toggleAdd" type="button" class="btn">+ Добавить</button>
+        <h1>компьютеры</h1>
+        <button id="toggleAdd" type="button" class="btn">+ добавить</button>
       </div>
     </div>
     <div id="savedList" class="saved-list hidden"></div>
-    <form id="connectForm" class="composer glass-surface">
+    <form id="connectForm" class="composer">
       <textarea id="invite" rows="2" placeholder="Вставьте ссылку приглашения с Mac" spellcheck="false" autocomplete="off"></textarea>
       <div class="composer-meta">
-        <label for="deviceName">Это устройство</label>
+        <label for="deviceName">это устройство</label>
         <input id="deviceName" type="text" maxlength="50" value="Мой браузер" autocomplete="off">
       </div>
       <div class="composer-actions">
-        <button id="connect" class="btn btn-primary" type="submit">Подключиться</button>
+        <button id="connect" class="btn btn-primary" type="submit">подключиться</button>
         <button id="scanQR" type="button" class="btn" title="Сканировать QR-код">QR-код</button>
       </div>
-      <a id="openNative" class="hidden" href="#">Открыть в приложении WAI Remote</a>
+      <a id="openNative" class="hidden" href="#">открыть в приложении WAI Remote</a>
     </form>
-    <div id="statusCard" class="status-card glass-surface hidden">
+    <div id="statusCard" class="status-card hidden">
       <p id="connectStatus" class="status-text" role="status"></p>
       <div class="status-actions">
-        <button id="switchHere" type="button" class="btn btn-primary hidden">Подключиться здесь</button>
-        <button id="cancelRetry" type="button" class="btn hidden">Отменить</button>
+        <button id="switchHere" type="button" class="btn btn-primary hidden">подключиться здесь</button>
+        <button id="cancelRetry" type="button" class="btn btn-quiet hidden">отменить</button>
       </div>
     </div>
   </section>
@@ -174,17 +174,17 @@ function renderHome() {
   el('savedSection').classList.toggle('hidden', !hasSaved);
   el('savedList').classList.toggle('hidden', !hasSaved);
   el('connectForm').classList.toggle('hidden', hasSaved && !addingNew);
-  el('toggleAdd').textContent = addingNew ? 'Скрыть' : '+ Добавить';
+  el('toggleAdd').textContent = addingNew ? 'скрыть' : '+ добавить';
   const list = el('savedList');
   list.innerHTML = '';
   for (const computer of savedComputers) {
     const card = document.createElement('div');
-    card.className = 'computer-card glass-surface';
+    card.className = 'computer-card';
     const main = document.createElement('button');
     main.type = 'button';
     main.className = 'computer-main';
     main.innerHTML = `
-      <span class="computer-icon" aria-hidden="true">🖥</span>
+      <span class="computer-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 16.5H13M10 13.5V16.5"/></svg></span>
       <span class="computer-meta">
         <div class="computer-name"></div>
         <div class="computer-sub">Подключиться в один клик</div>

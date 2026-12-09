@@ -202,11 +202,9 @@ private struct ConnectionQualityPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "waveform.path.ecg")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Brand.accent)
-                Text("Качество потока")
-                    .font(.system(size: 13, weight: .semibold))
+                LiveSign(color: model.quality?.direct == true ? Bauspiel.Palette.green : Bauspiel.Palette.blue, size: 8)
+                LabelText("Качество потока", role: Bauspiel.Typography.heading)
+                    .foregroundStyle(Bauspiel.Palette.ink)
             }
             if let q = model.quality {
                 VStack(spacing: 7) {
@@ -219,23 +217,28 @@ private struct ConnectionQualityPopover: View {
                     metric("Кодек", value: q.codec)
                 }
             } else {
-                Text("Собираем статистику…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    WorkingDots(dotSize: 5)
+                    Text("Собираем статистику…")
+                        .bauspiel(Bauspiel.Typography.note)
+                        .foregroundStyle(Bauspiel.Palette.grey)
+                }
             }
         }
         .padding(16)
-        .frame(width: 244)
+        .frame(width: 248)
+        .background(Bauspiel.Palette.page)
     }
 
     private func metric(_ title: String, value: String) -> some View {
         HStack {
             Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .bauspiel(Bauspiel.Typography.note)
+                .foregroundStyle(Bauspiel.Palette.grey)
             Spacer()
             Text(value)
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .bauspiel(Bauspiel.Typography.meta)
+                .foregroundStyle(Bauspiel.Palette.ink)
         }
     }
 }

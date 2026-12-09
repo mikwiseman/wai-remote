@@ -68,15 +68,14 @@ struct InvitationCodeView: View {
     var size: CGFloat = 196
     var body: some View {
         if let image = InvitationQRCode.image(for: invitation) {
+            let shape = RoundedRectangle(cornerRadius: Bauspiel.Radius.large, style: .continuous)
             Image(decorative: image, scale: 1).resizable().interpolation(.none)
                 .aspectRatio(contentMode: .fit).frame(width: size, height: size)
-                .padding(10)
-                .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(8)
+                .background(.white, in: shape)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.75)
+                    shape.strokeBorder(Bauspiel.Palette.edge.opacity(0.6), lineWidth: 1)
                 }
-                .shadow(color: Color.black.opacity(0.08), radius: 14, y: 5)
                 .accessibilityLabel("QR-код для подключения к этому Mac")
                 .accessibilityIdentifier("invitationQRCode")
         }
@@ -287,29 +286,42 @@ struct InvitationScanner: View {
     }
 
     private var content: some View {
-        VStack(spacing: 20) {
+        VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text("Подключиться по QR-коду").font(.title2.weight(.semibold))
+                LabelText("Подключиться по QR-коду", role: Bauspiel.Typography.title)
+                    .foregroundStyle(Bauspiel.Palette.ink)
                 Spacer()
-                Button("Закрыть") { dismiss() }
-                    .accessibilityIdentifier("closeQRScanner")
+                Button { dismiss() } label: {
+                    LabelText("Закрыть")
+                }
+                .remoteQuietButton()
+                .accessibilityIdentifier("closeQRScanner")
             }
             ZStack {
                 CameraPreview(session: camera.session)
-                if !camera.ready { Image(systemName: "qrcode.viewfinder").font(.system(size: 64, weight: .light)).foregroundStyle(.white) }
+                if !camera.ready { Image(systemName: "qrcode.viewfinder").font(.system(size: 56, weight: .light)).foregroundStyle(.white) }
             }.frame(maxWidth: .infinity).frame(height: previewHeight).background(.black)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).accessibilityHidden(true)
-            Text(camera.message).font(.callout).foregroundStyle(.secondary)
+                .clipShape(RoundedRectangle(cornerRadius: Bauspiel.Radius.large, style: .continuous)).accessibilityHidden(true)
+            Text(camera.message)
+                .bauspiel(Bauspiel.Typography.body)
+                .foregroundStyle(Bauspiel.Palette.grey)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("qrScannerStatus")
             Button { camera.stop(); importing = true } label: {
-                Label("Открыть изображение QR-кода", systemImage: "photo")
+                HStack(spacing: 8) {
+                    Image(systemName: "photo").font(.system(size: 14, weight: .semibold))
+                    LabelText("Открыть изображение QR-кода")
+                }
             }
-            .remotePrimaryButton()
+            .remotePrimaryButton(wide: true)
             .accessibilityIdentifier("openQRImage")
             Text("Новое устройство подключится после разрешения владельца Mac.")
-                .font(.footnote).foregroundStyle(.secondary)
-        }.padding(24).frame(maxWidth: 520)
+                .bauspiel(Bauspiel.Typography.note)
+                .foregroundStyle(Bauspiel.Palette.grey)
+        }
+        .padding(24)
+        .frame(maxWidth: 520)
+        .background(Bauspiel.Palette.page)
     }
 }
 

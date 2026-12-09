@@ -46,6 +46,13 @@
 	<string>Чтобы видеть экран вашего Mac, нажимать и рисовать на нём по Wi-Fi.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>WAI Remote не записывает звук с iPhone. Для просмотра экрана Mac, управления и рисования доступ к микрофону не нужен.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>GeologicaBauspiel-Bold.ttf</string>
+		<string>GeologicaBauspiel-ExtraBold.ttf</string>
+		<string>GeologicaBauspiel-Light.ttf</string>
+		<string>GeologicaBauspiel-Medium.ttf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

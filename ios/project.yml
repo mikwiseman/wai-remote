@@ -23,6 +23,14 @@ targets:
     sources:
       - Sources
       - Assets.xcassets
+      - path: Resources/Fonts/GeologicaBauspiel-Bold.ttf
+        buildPhase: resources
+      - path: Resources/Fonts/GeologicaBauspiel-ExtraBold.ttf
+        buildPhase: resources
+      - path: Resources/Fonts/GeologicaBauspiel-Light.ttf
+        buildPhase: resources
+      - path: Resources/Fonts/GeologicaBauspiel-Medium.ttf
+        buildPhase: resources
       - ../Sources/WAIRemote/GlassSurface.swift
       - ../Sources/WAIRemote/InvitationQR.swift
     dependencies:

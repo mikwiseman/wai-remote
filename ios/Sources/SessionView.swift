@@ -33,7 +33,7 @@ struct SessionView: View {
             if typing { KeyboardBar(model: model, modifiers: modifiers) { typing = false }.transition(.opacity) }
         }
         .preferredColorScheme(.dark)
-        .tint(Brand.mint)
+        .tint(Bauspiel.Palette.ink)
         .statusBarHidden(landscape)
         .persistentSystemOverlays(.hidden)
         .animation(motion(.spring(duration: 0.45, bounce: 0.2)), value: model.mode)
@@ -87,14 +87,21 @@ struct SessionView: View {
     }
     private func pill(_ status: Status) -> some View {
         HStack(spacing: 8) {
-            if let symbol = status.symbol { Image(systemName: symbol).font(.caption.weight(.bold)).foregroundStyle(Brand.mint) }
-            else { ProgressView().controlSize(.small) }
-            Text(status.text).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
+            if status.symbol == "pause.fill" {
+                NeedsSign(size: 16)
+            } else if status.symbol == "lock.fill" {
+                DoneSign(size: 16)
+            } else {
+                WorkingDots(dotSize: 5)
+            }
+            LabelText(status.text, role: Bauspiel.Typography.labelCompact)
+                .foregroundStyle(Bauspiel.Palette.ink)
+                .lineLimit(2).minimumScaleFactor(0.8)
         }
         .multilineTextAlignment(.center)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44)
-        .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glass(in: Capsule())
         .glassID("status", in: glass)
         .accessibilityElement(children: .combine)
     }
@@ -145,10 +152,17 @@ struct SessionView: View {
     private func segment(_ title: String, symbol: String, selected: Bool, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(selected ? Brand.forest : .primary)
+                .foregroundStyle(selected ? Bauspiel.Palette.onInk : Bauspiel.Palette.ink)
                 .opacity(enabled || selected ? 1 : 0.35)
                 .frame(width: 44, height: 44)
-                .background { if selected { Circle().fill(Brand.mint).matchedGeometryEffect(id: "selected", in: selection) } }
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: Bauspiel.Radius.block, style: .continuous)
+                            .fill(Bauspiel.Palette.ink)
+                            .padding(4)
+                            .matchedGeometryEffect(id: "selected", in: selection)
+                    }
+                }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain).disabled(!enabled)

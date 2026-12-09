@@ -40,7 +40,7 @@ struct PhoneView: View {
         }
         .animation(.smooth(duration: 0.35), value: model.connected)
         .animation(.smooth(duration: 0.35), value: model.connecting)
-        .tint(Brand.accent)
+        .tint(Bauspiel.Palette.ink)
         .sheet(isPresented: $scanning) {
             InvitationScanner { invitation in model.invitation = invitation; model.connect() }
         }

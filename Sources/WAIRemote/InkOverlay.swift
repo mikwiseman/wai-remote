@@ -119,24 +119,29 @@ final class InkOverlay {
             inputView.onFinish = { [weak self] in self?.onFinish?() }; input.contentView = inputView
             input.onFinish = { [weak self] in self?.onFinish?() }; inputPanel = input
             input.makeKeyAndOrderFront(nil); input.makeFirstResponder(inputView)
-            let controls = NSPanel(contentRect: NSRect(x:screen.visibleFrame.midX-170,y:screen.visibleFrame.maxY-72,width:340,height:52),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            let controls = NSPanel(contentRect: NSRect(x:screen.visibleFrame.midX-185,y:screen.visibleFrame.maxY-72,width:370,height:52),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             controls.title = "Инструменты рисования WAI Remote"
             controls.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
             controls.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]; controls.hidesOnDeactivate = false
             controls.isOpaque = false; controls.backgroundColor = .clear; controls.hasShadow = true
             controls.contentView = NSHostingView(rootView: GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
-                    Text("Рисуете вы").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                    Button("Очистить") { [weak self] in self?.onClear?() }
-                        .remoteSecondaryButton()
-                        .controlSize(.small)
-                    Button("Готово · Esc") { [weak self] in self?.onFinish?() }
-                        .remoteAccentButton()
-                        .controlSize(.small)
+                    LiveSign(color: Bauspiel.Palette.red, size: 8)
+                    LabelText("Рисуете вы")
+                        .foregroundStyle(Bauspiel.Palette.ink)
+                    Button { [weak self] in self?.onClear?() } label: {
+                        LabelText("Очистить")
+                    }
+                    .remoteSoftButton()
+                    Button { [weak self] in self?.onFinish?() } label: {
+                        LabelText("Готово")
+                    }
+                    .remotePrimaryButton()
+                    KeyCap(title: "Esc")
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 46)
-                .remoteGlass(in: Capsule(), interactive: true, darkTint: true)
+                .frame(height: Bauspiel.Size.capsuleHeight)
+                .glassBlock(.capsule, interactive: true, darkOverVideo: true)
             }.preferredColorScheme(.dark))
             toolbar = controls; controls.orderFrontRegardless()
         }

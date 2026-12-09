@@ -14,8 +14,8 @@ struct HomeView: View {
     @State private var computerName = ""
     @State private var scanningQR = false
     @State private var heroReached = false
+    @FocusState private var inviteFocused: Bool
     @Namespace private var tabSelection
-    @Namespace private var glassSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func connectInvitation() {
@@ -36,7 +36,7 @@ struct HomeView: View {
     }
 
     private func motion(_ animation: Animation) -> Animation {
-        reduceMotion ? .easeInOut(duration: 0.16) : animation
+        reduceMotion ? .easeInOut(duration: 0.12) : animation
     }
 
     var body: some View {
@@ -45,11 +45,11 @@ struct HomeView: View {
 
             VStack(spacing: 0) {
                 topBar
-                    .padding(.top, 26)
-                    .padding(.bottom, 6)
+                    .padding(.top, 24)
+                    .padding(.bottom, 8)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 20) {
                         if sharingTab {
                             shareContent
                                 .transition(.opacity)
@@ -60,19 +60,19 @@ struct HomeView: View {
                     }
                     .frame(maxWidth: 540, alignment: .leading)
                     .padding(.horizontal, 28)
-                    .padding(.top, 14)
-                    .padding(.bottom, 28)
+                    .padding(.top, 16)
+                    .padding(.bottom, 32)
                     .frame(maxWidth: .infinity)
                 }
             }
         }
         .frame(minWidth: 560, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity, alignment: .top)
-        .tint(Brand.accent)
-        .animation(motion(.spring(duration: 0.34, bounce: 0.16)), value: sharingTab)
-        .animation(motion(.spring(duration: 0.32, bounce: 0.14)), value: addingComputer)
-        .animation(motion(.smooth(duration: 0.25)), value: host.sharing)
-        .animation(motion(.smooth(duration: 0.25)), value: host.pending?.id)
-        .animation(motion(.smooth(duration: 0.25)), value: viewer.computers.map(\.id))
+        .tint(Bauspiel.Palette.ink)
+        .animation(motion(Bauspiel.Motion.slide), value: sharingTab)
+        .animation(motion(Bauspiel.Motion.slide), value: addingComputer)
+        .animation(motion(Bauspiel.Motion.quick), value: host.sharing)
+        .animation(motion(Bauspiel.Motion.quick), value: host.pending?.id)
+        .animation(motion(Bauspiel.Motion.quick), value: viewer.computers.map(\.id))
         .onAppear {
             if host.pending != nil || (viewer.computers.isEmpty && (host.starting || host.sharing || host.accessEnabled || host.permissionRequested)) {
                 sharingTab = true
@@ -80,7 +80,7 @@ struct HomeView: View {
             if reduceMotion {
                 heroReached = true
             } else {
-                withAnimation(.spring(duration: 0.55, bounce: 0.2).delay(0.05)) { heroReached = true }
+                withAnimation(Bauspiel.Motion.move.delay(0.05)) { heroReached = true }
             }
         }
         .onChange(of: host.pending?.id) { _, pending in
@@ -103,42 +103,38 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Top Liquid Glass Navigation
+    // MARK: - Top Liquid Glass Navigation Capsule
 
     private var topBar: some View {
         GlassGroup(spacing: 8) {
-            HStack(spacing: 4) {
-                tabButton("Подключиться", symbol: "display", sharing: false)
-                tabButton("Этот Mac", symbol: "dot.radiowaves.left.and.right", sharing: true)
+            HStack(spacing: 2) {
+                tabButton("Подключиться", sharing: false)
+                tabButton("Этот Mac", sharing: true)
             }
-            .padding(4)
-            .remoteGlass(in: Capsule(), interactive: true)
+            .padding(3)
+            .background(Bauspiel.Palette.soft.opacity(0.45), in: Capsule(style: .continuous))
+            .glassBlock(.capsule, interactive: true)
         }
     }
 
-    private func tabButton(_ title: String, symbol: String, sharing: Bool) -> some View {
+    private func tabButton(_ title: String, sharing: Bool) -> some View {
         let selected = sharingTab == sharing
         return Button {
-            withAnimation(motion(.spring(duration: 0.32, bounce: 0.18))) { sharingTab = sharing }
+            withAnimation(motion(Bauspiel.Motion.slide)) { sharingTab = sharing }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
                 if sharing && host.sharing && !selected {
-                    Circle()
-                        .fill(Brand.accent)
-                        .frame(width: 6, height: 6)
+                    LiveSign(color: Bauspiel.Palette.green, size: 7)
                 }
+                LabelText(title, role: Bauspiel.Typography.labelCompact)
             }
-            .foregroundStyle(selected ? Brand.onAccent : .primary)
+            .foregroundStyle(selected ? Bauspiel.Palette.ink : Bauspiel.Palette.grey)
             .padding(.horizontal, 16)
-            .frame(height: 32)
+            .frame(height: 28)
             .background {
                 if selected {
-                    Capsule()
-                        .fill(Brand.accent)
+                    Capsule(style: .continuous)
+                        .fill(Bauspiel.Palette.page)
                         .matchedGeometryEffect(id: "tabSelection", in: tabSelection)
                 }
             }
@@ -157,44 +153,48 @@ struct HomeView: View {
                 emptyHero
                 invitationComposer
             } else {
-                HStack(alignment: .center) {
-                    Text("Компьютеры")
-                        .font(.system(size: 30, weight: .bold))
-                        .tracking(-0.6)
+                HStack(alignment: .firstTextBaseline) {
+                    LabelText("Компьютеры", role: Bauspiel.Typography.display)
+                        .foregroundStyle(Bauspiel.Palette.ink)
                     Spacer()
                     Button {
-                        withAnimation(motion(.spring(duration: 0.3, bounce: 0.16))) {
+                        withAnimation(motion(Bauspiel.Motion.slide)) {
                             addingComputer.toggle()
                         }
                     } label: {
-                        Label(addingComputer ? "Скрыть" : "Добавить", systemImage: addingComputer ? "xmark" : "plus")
-                            .font(.system(size: 12.5, weight: .semibold))
+                        HStack(spacing: 6) {
+                            Image(systemName: addingComputer ? "xmark" : "plus")
+                                .font(.system(size: 11, weight: .bold))
+                            LabelText(addingComputer ? "Скрыть" : "Добавить")
+                        }
                     }
-                    .remoteSecondaryButton()
+                    .remoteSoftButton()
                     .accessibilityIdentifier("toggleAddComputer")
                 }
 
-                GlassGroup(spacing: 10) {
-                    VStack(spacing: 10) {
-                        ForEach(viewer.computers) { computer in
-                            SavedComputerRow(
-                                computer: computer,
-                                disabled: viewer.connecting,
-                                onConnect: {
-                                    viewer.invitation = computer.invitation
-                                    connect()
-                                },
-                                onRename: {
-                                    computerName = computer.name
-                                    editing = computer
-                                },
-                                onForget: {
-                                    viewer.forget(computer.id)
-                                }
-                            )
+                VStack(spacing: 0) {
+                    ForEach(Array(viewer.computers.enumerated()), id: \.element.id) { index, computer in
+                        if index > 0 {
+                            BlockDivider(inset: 52)
                         }
+                        SavedComputerRow(
+                            computer: computer,
+                            disabled: viewer.connecting,
+                            onConnect: {
+                                viewer.invitation = computer.invitation
+                                connect()
+                            },
+                            onRename: {
+                                computerName = computer.name
+                                editing = computer
+                            },
+                            onForget: {
+                                viewer.forget(computer.id)
+                            }
+                        )
                     }
                 }
+                .groupedBlock()
 
                 if addingComputer {
                     invitationComposer
@@ -205,88 +205,73 @@ struct HomeView: View {
     }
 
     private var emptyHero: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Brand.forest)
-                    .frame(width: 56, height: 56)
-                BrandArrow()
-                    .trim(from: 0, to: heroReached ? 1 : 0)
-                    .stroke(Brand.mint, style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round))
-                    .frame(width: 23, height: 23)
-            }
-            .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 12) {
+            RemoteBrandMark(size: 48, progress: heroReached ? 1 : 0)
+                .padding(.bottom, 4)
 
-            Text("Ваш Mac. Под рукой.")
-                .font(.system(size: 32, weight: .bold))
-                .tracking(-0.7)
+            LabelText("Ваш Mac. Под рукой.", role: Bauspiel.Typography.display)
+                .foregroundStyle(Bauspiel.Palette.ink)
 
             Text("Подключитесь один раз — потом достаточно одного нажатия.")
-                .font(.system(size: 14.5))
-                .foregroundStyle(.secondary)
+                .bauspiel(Bauspiel.Typography.body)
+                .foregroundStyle(Bauspiel.Palette.grey)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 8)
     }
 
     private var invitationComposer: some View {
-        GlassGroup(spacing: 10) {
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "link")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    TextField("Вставьте ссылку приглашения", text: $viewer.invitationDraft)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13.5))
-                        .onSubmit(connectInvitation)
-                        .accessibilityIdentifier("connectionInvitation")
-                    if !viewer.invitationDraft.isEmpty {
-                        Button {
-                            viewer.invitationDraft = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Очистить")
-                    }
-                    Button(action: pasteInvitation) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            FieldBlock(focused: inviteFocused) {
+                TextField("Вставьте ссылку приглашения", text: $viewer.invitationDraft)
+                    .textFieldStyle(.plain)
+                    .bauspiel(Bauspiel.Typography.body)
+                    .focused($inviteFocused)
+                    .onSubmit(connectInvitation)
+                    .accessibilityIdentifier("connectionInvitation")
+                if !viewer.invitationDraft.isEmpty {
+                    Button {
+                        viewer.invitationDraft = ""
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Bauspiel.Palette.grey)
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewer.connecting)
-                    .help("Вставить из буфера обмена")
-                    .accessibilityLabel("Вставить ссылку из буфера обмена")
+                    .accessibilityLabel("Очистить")
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(.primary.opacity(0.05), in: Capsule())
-
-                Button {
-                    scanningQR = true
-                } label: {
-                    Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 14, weight: .medium))
+                Button(action: pasteInvitation) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Bauspiel.Palette.grey)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
-                .remoteSecondaryButton()
+                .buttonStyle(.plain)
                 .disabled(viewer.connecting)
-                .help("Сканировать QR-код")
-                .accessibilityLabel("Подключиться по QR-коду")
-                .accessibilityIdentifier("scanInvitationQR")
-
-                Button("Подключиться", action: connectInvitation)
-                    .remoteAccentButton()
-                    .disabled(viewer.invitationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewer.connecting)
+                .help("Вставить из буфера обмена")
+                .accessibilityLabel("Вставить ссылку из буфера обмена")
             }
-            .padding(12)
-            .remoteCard(cornerRadius: 20)
+
+            Button {
+                scanningQR = true
+            } label: {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .remoteIconBlock()
+            .disabled(viewer.connecting)
+            .help("Сканировать QR-код")
+            .accessibilityLabel("Подключиться по QR-коду")
+            .accessibilityIdentifier("scanInvitationQR")
+
+            Button(action: connectInvitation) {
+                LabelText("Подключиться")
+            }
+            .remotePrimaryButton()
+            .disabled(viewer.invitationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewer.connecting)
         }
+        .contentBlock(padding: 12)
     }
 
     // MARK: - Share ("Этот Mac") Tab
@@ -296,13 +281,14 @@ struct HomeView: View {
             shareHeader
 
             if (!host.sharing || !host.isLab) && (!host.screenAllowed || !host.controlAllowed) {
-                VStack(spacing: 10) {
+                VStack(spacing: 0) {
                     permissionRow(
                         title: "Запись экрана",
                         detail: "Нужно, чтобы передавать экран.",
                         granted: host.screenAllowed,
                         action: host.requestScreen
                     )
+                    BlockDivider(inset: 48)
                     permissionRow(
                         title: "Универсальный доступ",
                         detail: "Нужно для мыши, клавиатуры и Dock.",
@@ -310,55 +296,62 @@ struct HomeView: View {
                         action: host.requestControl
                     )
                     if host.permissionRequested && !host.screenAllowed {
-                        HStack {
+                        BlockDivider(inset: 16)
+                        HStack(spacing: 12) {
                             Text("Перезапустите приложение после выдачи разрешения.")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
+                                .bauspiel(Bauspiel.Typography.note)
+                                .foregroundStyle(Bauspiel.Palette.grey)
                             Spacer()
-                            Button("Перезапустить") { host.restartForPermissions() }
-                                .remoteSecondaryButton()
+                            Button { host.restartForPermissions() } label: {
+                                LabelText("Перезапустить")
+                            }
+                            .remoteSoftButton()
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
                 }
+                .groupedBlock()
             }
 
             if let pending = host.pending {
-                pendingApprovalCard(pending)
+                pendingApprovalBlock(pending)
             }
 
             if let notice = host.backgroundNotice {
                 HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                    NeedsSign(size: 18)
                     Text(notice)
-                        .font(.system(size: 12.5))
+                        .bauspiel(Bauspiel.Typography.note)
+                        .foregroundStyle(Bauspiel.Palette.ink)
                 }
-                .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .remoteCard(cornerRadius: 16)
+                .contentBlock(padding: 14)
             }
 
             if host.sharing {
                 activeSharingBody
             } else if host.accessEnabled {
                 HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
+                    if host.suspended {
+                        NeedsSign(size: 18)
+                    } else {
+                        WorkingDots(dotSize: 5)
+                    }
                     Text(host.suspended ? "Доступ возобновится после разблокировки Mac." : "Восстанавливаем соединение…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .bauspiel(Bauspiel.Typography.body)
+                        .foregroundStyle(Bauspiel.Palette.ink)
                     Spacer()
                 }
-                .padding(18)
-                .remoteCard(cornerRadius: 20)
+                .contentBlock(padding: 16)
             }
 
             if host.sharedWindowName == nil {
-                pointerModeCard
+                pointerModeBlock
             }
 
             if !host.peers.isEmpty {
-                trustedPeersCard
+                trustedPeersBlock
             }
         }
     }
@@ -366,21 +359,22 @@ struct HomeView: View {
     private var shareHeader: some View {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    if host.sharing || host.accessEnabled {
-                        Circle()
-                            .fill(host.suspended || !host.registered ? Color.orange : Brand.accent)
-                            .frame(width: 8, height: 8)
+                HStack(spacing: 10) {
+                    if host.pending != nil || host.suspended {
+                        NeedsSign(size: 20)
+                    } else if host.starting || host.reconnecting || (host.sharing && !host.registered) || (host.accessEnabled && !host.sharing) {
+                        WorkingDots(dotSize: 6)
+                    } else if host.sharing {
+                        DoneSign(size: 20)
                     }
-                    Text(shareTitle)
-                        .font(.system(size: 28, weight: .bold))
-                        .tracking(-0.5)
+                    LabelText(shareTitle, role: Bauspiel.Typography.display)
+                        .foregroundStyle(Bauspiel.Palette.ink)
                         .lineLimit(1)
                 }
                 if !shareSubtitle.isEmpty {
                     Text(shareSubtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .bauspiel(Bauspiel.Typography.note)
+                        .foregroundStyle(Bauspiel.Palette.grey)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -388,46 +382,47 @@ struct HomeView: View {
             Spacer(minLength: 8)
 
             if host.sharing || host.accessEnabled {
-                Button("Закрыть", role: .destructive) { host.stop() }
-                    .remoteSecondaryButton(destructive: true)
+                Button { host.stop() } label: {
+                    LabelText("Закрыть")
+                }
+                .remoteQuietButton()
             } else {
                 Button {
                     host.start(lab: false)
                 } label: {
                     if host.starting {
-                        ProgressView().controlSize(.small)
+                        WorkingDots(dotSize: 5)
                     } else {
-                        Text("Открыть доступ")
+                        LabelText("Открыть доступ")
                     }
                 }
-                .remoteAccentButton()
-                .controlSize(.large)
+                .remotePrimaryButton()
                 .disabled(host.starting || !host.screenAllowed)
             }
         }
     }
 
-    private func pendingApprovalCard(_ pending: PendingPeer) -> some View {
+    private func pendingApprovalBlock(_ pending: PendingPeer) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle.badge.questionmark")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Brand.mint)
-                    .frame(width: 42, height: 42)
-                    .background(Brand.forest, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 12) {
+                NeedsSign(size: 22)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
                     Text("\(pending.offer.name) хочет подключиться")
-                        .font(.system(size: 15, weight: .semibold))
+                        .bauspiel(Bauspiel.Typography.heading)
+                        .foregroundStyle(Bauspiel.Palette.ink)
                     Text("После одобрения это устройство сможет подключаться в один клик, пока вы не отзовёте доступ.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .bauspiel(Bauspiel.Typography.note)
+                        .foregroundStyle(Bauspiel.Palette.grey)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             HStack(spacing: 10) {
-                Button("Отклонить") { host.reject() }
-                    .remoteSecondaryButton()
+                Button { host.reject() } label: {
+                    LabelText("Отклонить")
+                }
+                .remoteQuietButton()
 
                 Menu {
                     Button("Только просмотр") {
@@ -444,42 +439,43 @@ struct HomeView: View {
                     .disabled(!host.controlAllowed && !host.isLab)
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Bauspiel.Palette.ink)
                         .frame(width: 28, height: 28)
+                        .background(Bauspiel.Palette.page, in: RoundedRectangle(cornerRadius: Bauspiel.Radius.block, style: .continuous))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .frame(width: 28)
                 .help("Ограниченный доступ")
                 .accessibilityLabel("Параметры доступа")
 
                 Spacer()
 
-                Button("Разрешить") {
+                Button {
                     host.approve(control: true, expiresAt: nil)
+                } label: {
+                    LabelText("Разрешить")
                 }
-                .remoteAccentButton()
+                .remotePrimaryButton()
                 .disabled(!host.controlAllowed && !host.isLab)
             }
         }
-        .padding(18)
-        .remoteCard(cornerRadius: 22, highlighted: true)
+        .contentBlock(padding: 16)
     }
 
     @ViewBuilder
     private var activeSharingBody: some View {
         if let name = host.connectedName {
-            HStack(spacing: 14) {
-                Image(systemName: "display")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Brand.mint)
-                    .frame(width: 44, height: 44)
-                    .background(Brand.forest, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            HStack(spacing: 12) {
+                DoneSign(size: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Bauspiel.Palette.ink)
                     Text("Активная сессия")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .bauspiel(Bauspiel.Typography.note)
+                        .foregroundStyle(Bauspiel.Palette.grey)
                 }
                 Spacer()
 
@@ -494,114 +490,122 @@ struct HomeView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Bauspiel.Palette.ink)
                             .frame(width: 28, height: 28)
+                            .background(Bauspiel.Palette.page, in: RoundedRectangle(cornerRadius: Bauspiel.Radius.block, style: .continuous))
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
+                    .frame(width: 28)
                     .help("Дополнительно")
                     .accessibilityLabel("Дополнительные действия")
                 }
 
-                Button("Отключить") {
+                Button {
                     host.disconnectViewer()
+                } label: {
+                    LabelText("Отключить")
                 }
-                .remoteSecondaryButton(destructive: true)
+                .remoteQuietButton()
             }
-            .padding(16)
-            .remoteCard(cornerRadius: 20, highlighted: true)
+            .contentBlock(padding: 16)
         } else if host.pending == nil && !host.invite.isEmpty {
             HStack(alignment: .center, spacing: 20) {
-                InvitationCodeView(invitation: host.invite, size: 144)
+                InvitationCodeView(invitation: host.invite, size: 136)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Подключить новое устройство")
-                        .font(.system(size: 15.5, weight: .semibold))
+                    LabelText("Новое устройство", role: Bauspiel.Typography.heading)
+                        .foregroundStyle(Bauspiel.Palette.ink)
                     Text("Отсканируйте QR или отправьте ссылку один раз — дальше подключение по кнопке.")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
+                        .bauspiel(Bauspiel.Typography.note)
+                        .foregroundStyle(Bauspiel.Palette.grey)
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 8) {
                         Button {
                             host.copyInvite()
-                            withAnimation(motion(.spring(duration: 0.25))) { copied = true }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-                                withAnimation(motion(.smooth(duration: 0.2))) { copied = false }
+                            withAnimation(motion(Bauspiel.Motion.doneIn)) { copied = true }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                                withAnimation(motion(Bauspiel.Motion.quick)) { copied = false }
                             }
                         } label: {
-                            Label(copied ? "Скопировано" : "Скопировать ссылку",
-                                  systemImage: copied ? "checkmark" : "doc.on.doc")
+                            HStack(spacing: 6) {
+                                if copied {
+                                    DoneSign(size: 14)
+                                } else {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                LabelText(copied ? "Скопировано" : "Скопировать ссылку")
+                            }
                         }
-                        .remoteAccentButton()
-                        .controlSize(.large)
+                        .remotePrimaryButton()
 
                         Button {
                             host.newInvite()
                         } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 13, weight: .semibold))
                         }
-                        .remoteSecondaryButton()
-                        .controlSize(.large)
+                        .remoteIconBlock()
                         .help("Создать новую ссылку")
                         .accessibilityLabel("Создать новую ссылку")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(16)
-            .remoteCard(cornerRadius: 22)
+            .contentBlock(padding: 16)
         } else if host.pending == nil && !host.starting {
             HStack {
                 Text("Создайте приглашение для нового устройства.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .bauspiel(Bauspiel.Typography.body)
+                    .foregroundStyle(Bauspiel.Palette.grey)
                 Spacer()
-                Button("Создать ссылку") { host.newInvite() }
-                    .remoteAccentButton()
+                Button { host.newInvite() } label: {
+                    LabelText("Создать ссылку")
+                }
+                .remotePrimaryButton()
             }
-            .padding(16)
-            .remoteCard(cornerRadius: 20)
+            .contentBlock(padding: 16)
         }
     }
 
-    private var pointerModeCard: some View {
+    private var pointerModeBlock: some View {
         HStack(spacing: 12) {
-            Image(systemName: "cursorarrow.motionlines")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Brand.accent)
-                .frame(width: 28)
+            BlockIconBadge(symbol: "cursorarrow.motionlines")
             VStack(alignment: .leading, spacing: 2) {
                 Text("Независимая мышь")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Bauspiel.Palette.ink)
                 Text(host.independentPointerPreferred
                      ? "Отдельный курсор гостя — ваша мышь остаётся на месте."
                      : "Выключена — полный доступ к Dock, меню и всем приложениям.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .bauspiel(Bauspiel.Typography.note)
+                    .foregroundStyle(Bauspiel.Palette.grey)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 12)
             Toggle("Независимая мышь", isOn: $host.independentPointerPreferred)
-                .toggleStyle(.switch)
-                .labelsHidden()
+                .toggleStyle(BlockSwitchStyle())
                 .accessibilityIdentifier("homeIndependentPointer")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .remoteCard(cornerRadius: 18)
+        .contentBlock(padding: 14)
     }
 
-    private var trustedPeersCard: some View {
+    private var trustedPeersBlock: some View {
         DisclosureGroup {
             TimelineView(.periodic(from: .now, by: 10)) { context in
-                VStack(spacing: 10) {
-                    ForEach(host.peers) { peer in
+                VStack(spacing: 0) {
+                    ForEach(Array(host.peers.enumerated()), id: \.element.id) { index, peer in
+                        if index > 0 {
+                            BlockDivider(inset: 0)
+                        }
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(peer.name)
                                     .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Bauspiel.Palette.ink)
                                 HStack(spacing: 6) {
                                     Text(peer.permissions.control ? "Полный доступ" : "Только просмотр")
                                     if let expiry = peer.expiresAt {
@@ -609,84 +613,96 @@ struct HomeView: View {
                                         Text(peer.isAuthorized(at: context.date)
                                              ? "До \(expiry.formatted(date: .abbreviated, time: .shortened))"
                                              : "Истёк")
-                                            .foregroundStyle(peer.isAuthorized(at: context.date) ? Color.secondary : Color.orange)
                                     }
                                 }
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .bauspiel(Bauspiel.Typography.meta)
+                                .foregroundStyle(Bauspiel.Palette.grey)
                             }
                             Spacer()
-                            Button("Отозвать", role: .destructive) { host.forget(peer.id) }
-                                .remoteSecondaryButton(destructive: true)
-                                .controlSize(.small)
+                            Button { host.forget(peer.id) } label: {
+                                LabelText("Отозвать")
+                            }
+                            .remoteQuietButton()
                         }
-                        if peer.id != host.peers.last?.id {
-                            Divider().opacity(0.4)
-                        }
+                        .padding(.vertical, 10)
                     }
                 }
-                .padding(.top, 10)
+                .padding(.top, 8)
             }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "checkmark.shield")
-                    .foregroundStyle(Brand.accent)
-                Text("Разрешённые устройства (\(host.peers.count))")
-                    .font(.system(size: 13, weight: .semibold))
+                DoneSign(size: 15)
+                LabelText("Разрешённые устройства (\(host.peers.count))")
+                    .foregroundStyle(Bauspiel.Palette.ink)
             }
         }
-        .padding(16)
-        .remoteCard(cornerRadius: 18)
+        .contentBlock(padding: 14)
     }
 
     private func permissionRow(title: String, detail: String, granted: Bool, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: granted ? "checkmark.circle.fill" : "lock.open")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(granted ? Brand.accent : .orange)
-                .frame(width: 24)
+            if granted {
+                DoneSign(size: 18)
+                    .frame(width: 24)
+            } else {
+                NeedsSign(size: 18)
+                    .frame(width: 24)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Bauspiel.Palette.ink)
+                Text(detail)
+                    .bauspiel(Bauspiel.Typography.note)
+                    .foregroundStyle(Bauspiel.Palette.grey)
             }
             Spacer()
             if granted {
-                Text("Готово")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Brand.accent)
+                LabelText("Готово", role: Bauspiel.Typography.smallLabel)
+                    .foregroundStyle(Bauspiel.Palette.grey)
             } else {
-                Button("Разрешить", action: action)
-                    .remoteSecondaryButton()
+                Button(action: action) {
+                    LabelText("Разрешить")
+                }
+                .remoteSoftButton()
             }
         }
-        .padding(14)
-        .remoteCard(cornerRadius: 16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private func renameSheet(for computer: SavedComputer) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Название компьютера")
-                .font(.title3.weight(.semibold))
-            TextField("Например, Mac mini дома", text: $computerName)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit {
-                    viewer.rename(computer.id, name: computerName)
-                    editing = nil
-                }
+        VStack(alignment: .leading, spacing: 16) {
+            LabelText("Название компьютера", role: Bauspiel.Typography.title)
+                .foregroundStyle(Bauspiel.Palette.ink)
+            FieldBlock(focused: true) {
+                TextField("Например, Mac mini дома", text: $computerName)
+                    .textFieldStyle(.plain)
+                    .bauspiel(Bauspiel.Typography.body)
+                    .onSubmit {
+                        viewer.rename(computer.id, name: computerName)
+                        editing = nil
+                    }
+            }
             HStack {
-                Button("Отмена") { editing = nil }
-                    .remoteSecondaryButton()
+                Button { editing = nil } label: {
+                    LabelText("Отмена")
+                }
+                .remoteQuietButton()
                 Spacer()
-                Button("Сохранить") {
+                Button {
                     viewer.rename(computer.id, name: computerName)
                     editing = nil
+                } label: {
+                    LabelText("Сохранить")
                 }
-                .remoteAccentButton()
+                .remotePrimaryButton()
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
         .frame(width: 360)
+        .background(Bauspiel.Palette.page)
     }
 
     private var shareTitle: String {
@@ -694,8 +710,8 @@ struct HomeView: View {
         if host.pending != nil { return "Запрос доступа" }
         if host.connectedName != nil { return "Подключено" }
         if host.reconnecting || (host.accessEnabled && !host.sharing) { return "Восстанавливаем" }
-        if host.starting { return "Открываем…" }
-        if host.sharing { return host.registered ? "Доступ открыт" : "Подключаемся…" }
+        if host.starting { return "Открываем" }
+        if host.sharing { return host.registered ? "Доступ открыт" : "Подключаемся" }
         return "Этот Mac"
     }
 
@@ -719,38 +735,36 @@ private struct SavedComputerRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Button(action: onConnect) {
-                HStack(spacing: 14) {
-                    Image(systemName: "display")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Brand.mint)
-                        .frame(width: 42, height: 42)
-                        .background(Brand.forest, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                HStack(spacing: 12) {
+                    BlockIconBadge(symbol: "display", size: 32, inverted: hovering)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(computer.name)
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(.primary)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Bauspiel.Palette.ink)
                             .lineLimit(1)
                             .help(computer.name)
                         Text(hovering ? "Подключиться" : "Доступ сохранён")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(hovering ? Brand.accent : .secondary)
+                            .bauspiel(Bauspiel.Typography.note)
+                            .foregroundStyle(hovering ? Bauspiel.Palette.ink : Bauspiel.Palette.grey)
                     }
 
                     Spacer(minLength: 8)
 
                     BrandArrow()
-                        .stroke(hovering ? Brand.accent : Color.secondary.opacity(0.65),
-                                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .stroke(
+                            hovering ? Bauspiel.Palette.ink : Bauspiel.Palette.grey,
+                            style: StrokeStyle(lineWidth: 2, lineCap: .square, lineJoin: .miter)
+                        )
                         .frame(width: 11, height: 11)
                         .offset(x: hovering && !reduceMotion ? 2 : 0, y: hovering && !reduceMotion ? -2 : 0)
                         .padding(.trailing, 4)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(TactileRowStyle())
+            .buttonStyle(RowPressStyle())
             .disabled(disabled)
             .accessibilityHint("Подключиться к \(computer.name)")
 
@@ -762,10 +776,10 @@ private struct SavedComputerRow: View {
                 Button("Забыть этот Mac", systemImage: "trash", role: .destructive) { onForget() }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Bauspiel.Palette.grey)
                     .frame(width: 28, height: 28)
-                    .contentShape(Circle())
+                    .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -774,20 +788,27 @@ private struct SavedComputerRow: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .remoteCard(cornerRadius: 18, highlighted: hovering, interactive: true)
+        .background(hovering ? Bauspiel.Palette.soft2 : Color.clear)
+        .overlay(alignment: .leading) {
+            if hovering {
+                Rectangle()
+                    .fill(Bauspiel.Palette.ink)
+                    .frame(width: Bauspiel.Line.selectionBar)
+            }
+        }
         .onHover { over in
-            withAnimation(reduceMotion ? .none : .spring(duration: 0.22, bounce: 0.15)) {
+            withAnimation(reduceMotion ? .none : Bauspiel.Motion.quick) {
                 hovering = over
             }
         }
     }
 }
 
-private struct TactileRowStyle: ButtonStyle {
+private struct RowPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
-            .animation(reduceMotion ? .none : .spring(duration: 0.22, bounce: 0.3), value: configuration.isPressed)
+            .offset(y: configuration.isPressed && !reduceMotion ? Bauspiel.Motion.flatTravel : 0)
+            .animation(configuration.isPressed ? Bauspiel.Motion.press : Bauspiel.Motion.release, value: configuration.isPressed)
     }
 }
