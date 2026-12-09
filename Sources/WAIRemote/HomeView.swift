@@ -740,16 +740,11 @@ private struct SavedComputerRow: View {
                 HStack(spacing: 12) {
                     BlockIconBadge(symbol: "display", size: 32, inverted: hovering)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(computer.name)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Bauspiel.Palette.ink)
-                            .lineLimit(1)
-                            .help(computer.name)
-                        Text(hovering ? "Подключиться" : "Доступ сохранён")
-                            .bauspiel(Bauspiel.Typography.note)
-                            .foregroundStyle(hovering ? Bauspiel.Palette.ink : Bauspiel.Palette.grey)
-                    }
+                    Text(computer.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Bauspiel.Palette.ink)
+                        .lineLimit(1)
+                        .help(computer.name)
 
                     Spacer(minLength: 8)
 

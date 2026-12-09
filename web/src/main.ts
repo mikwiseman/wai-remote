@@ -187,7 +187,6 @@ function renderHome() {
       <span class="computer-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 16.5H13M10 13.5V16.5"/></svg></span>
       <span class="computer-meta">
         <div class="computer-name"></div>
-        <div class="computer-sub">Подключиться в один клик</div>
       </span>
       <svg class="computer-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14L14 2M4 2H14V12"/></svg>`;
     main.querySelector('.computer-name')!.textContent = computer.name;

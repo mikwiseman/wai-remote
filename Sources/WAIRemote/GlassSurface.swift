@@ -1038,6 +1038,7 @@ private struct SoftBlockModifier: ViewModifier {
             .environment(\.isOnSoftBlock, true)
             .padding(padding)
             .background(Bauspiel.Palette.soft, in: shape)
+            .clipShape(shape)
             .overlay {
                 if contrast == .increased {
                     shape.strokeBorder(Bauspiel.Palette.edge, lineWidth: Bauspiel.Line.contrastEdge)

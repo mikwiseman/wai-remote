@@ -150,15 +150,10 @@ private struct ComputerRow: View {
     var body: some View {
         HStack(spacing: 14) {
             BlockIconBadge(symbol: "display", size: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .bauspiel(Bauspiel.Typography.heading)
-                    .foregroundStyle(Bauspiel.Palette.ink)
-                    .lineLimit(1)
-                Text("Подключиться")
-                    .bauspiel(Bauspiel.Typography.meta)
-                    .foregroundStyle(Bauspiel.Palette.grey)
-            }
+            Text(name)
+                .bauspiel(Bauspiel.Typography.heading)
+                .foregroundStyle(Bauspiel.Palette.ink)
+                .lineLimit(1)
             Spacer(minLength: 8)
             BrandArrow()
                 .stroke(Bauspiel.Palette.ink, style: StrokeStyle(lineWidth: 2, lineCap: .square, lineJoin: .miter))
