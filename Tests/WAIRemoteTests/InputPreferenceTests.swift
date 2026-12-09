@@ -4,28 +4,28 @@ import RemoteCore
 
 @MainActor
 final class InputPreferenceTests: XCTestCase {
-    func testIndependentMouseIsDefaultIncludingLegacyDisplayGrants() throws {
+    func testFullControlIsDefaultIncludingLegacyDisplayGrants() throws {
         let suite = "input-default-\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         for grant in [nil, PersistentAccess(target: .display), PersistentAccess(target: .independentDisplay)] {
             PersistentAccess.save(grant, to: defaults)
             let model = HostModel(identity: DeviceIdentity(), defaults: defaults, disableBackgroundAccess: {})
-            XCTAssertTrue(model.independentPointerPreferred)
+            XCTAssertFalse(model.independentPointerPreferred, "Full control is the default so Dock, menu bar, and all macOS apps work natively.")
             XCTAssertEqual(PersistentAccess.read(from: defaults), grant, "A preference must not create or revoke access.")
         }
     }
 
-    func testExplicitSharedMouseSettingSurvivesRelaunchWithoutChangingConsent() throws {
+    func testExplicitIndependentPointerSettingSurvivesRelaunchWithoutChangingConsent() throws {
         let suite = "input-preference-\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let grant = PersistentAccess(target: .independentDisplay)
+        let grant = PersistentAccess(target: .display)
         PersistentAccess.save(grant, to: defaults)
         let host = HostModel(identity: DeviceIdentity(), defaults: defaults, disableBackgroundAccess: {})
-        host.independentPointerPreferred = false
+        host.independentPointerPreferred = true
         let reopened = HostModel(identity: DeviceIdentity(), defaults: defaults, disableBackgroundAccess: {})
-        XCTAssertFalse(reopened.independentPointerPreferred)
+        XCTAssertTrue(reopened.independentPointerPreferred)
         XCTAssertEqual(PersistentAccess.read(from: defaults), grant)
-        reopened.independentPointerPreferred = true
-        XCTAssertTrue(HostModel(identity: DeviceIdentity(), defaults: defaults, disableBackgroundAccess: {}).independentPointerPreferred)
+        reopened.independentPointerPreferred = false
+        XCTAssertFalse(HostModel(identity: DeviceIdentity(), defaults: defaults, disableBackgroundAccess: {}).independentPointerPreferred)
     }
 }

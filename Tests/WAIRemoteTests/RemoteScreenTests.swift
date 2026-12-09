@@ -500,4 +500,89 @@ final class RemoteScreenTests: XCTestCase {
         screen.update()
         XCTAssertEqual(model.viewportZoom, 1.0, accuracy: 0.01)
     }
+
+    func testEdgePushAddsOutwardDeltaAtDisplayBoundariesForHiddenDockAndMenuBar() {
+        XCTAssertEqual(EdgePush.adjustedDelta(normalizedX: 0.5, normalizedY: 1.0, rawDeltaX: 0, rawDeltaY: 0).y, EdgePush.pushDelta)
+        XCTAssertEqual(EdgePush.adjustedDelta(normalizedX: 0.5, normalizedY: 0.0, rawDeltaX: 0, rawDeltaY: 0).y, -EdgePush.pushDelta)
+        XCTAssertEqual(EdgePush.adjustedDelta(normalizedX: 0.0, normalizedY: 0.5, rawDeltaX: 0, rawDeltaY: 0).x, -EdgePush.pushDelta)
+        XCTAssertEqual(EdgePush.adjustedDelta(normalizedX: 1.0, normalizedY: 0.5, rawDeltaX: 0, rawDeltaY: 0).x, EdgePush.pushDelta)
+        let interior = EdgePush.adjustedDelta(normalizedX: 0.5, normalizedY: 0.5, rawDeltaX: 3, rawDeltaY: -2)
+        XCTAssertEqual(interior.x, 3)
+        XCTAssertEqual(interior.y, -2)
+    }
+
+    func testMouseMoveNearViewportEdgeSnapsToExactBoundaryForHiddenDock() throws {
+        let model = InputRecorder(identity: DeviceIdentity())
+        let screen = RemoteScreenView(model: model)
+        // Letterboxed 16:9 remote inside a taller 1200x900 view: videoFrame is y=112.5...787.5 (flipped).
+        // NSEvent.locationInWindow is unflipped (y=0 at bottom), so y=109 converts to flipped y=791 (4pt past bottom),
+        // and y=791 converts to flipped y=109 (4pt above top).
+        screen.frame = NSRect(x: 0, y: 0, width: 1200, height: 900)
+        screen.layoutSubtreeIfNeeded()
+        let nearBottom = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: 600, y: 109),
+            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        screen.mouseMoved(with: nearBottom)
+        XCTAssertEqual(model.operations.last?.type, "pointer")
+        XCTAssertEqual(model.operations.last?.action, "move")
+        XCTAssertEqual(try XCTUnwrap(model.operations.last?.y), 1.0, accuracy: 0.0001)
+
+        let nearTop = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: 600, y: 791),
+            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        screen.mouseMoved(with: nearTop)
+        XCTAssertEqual(try XCTUnwrap(model.operations.last?.y), 0.0, accuracy: 0.0001)
+    }
+
+    func testControlOptionHotkeysSendRemoteSystemActions() throws {
+        let model = InputRecorder(identity: DeviceIdentity())
+        let (screen, window) = focusedScreen(model)
+        defer { window.close() }
+        let cases: [(UInt16, String)] = [(49, "spotlight"), (2, "dock"), (126, "missionControl"), (123, "spaceLeft"), (124, "spaceRight")]
+        for (code, expected) in cases {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+            screen.keyDown(with: event)
+            XCTAssertEqual(model.operations.last?.type, "systemAction")
+            XCTAssertEqual(model.operations.last?.action, expected)
+        }
+    }
+
+    func testMacViewerExplicitConnectAutoSwitchesSignedBusySessionWithoutRepeatingOnRecovery() throws {
+        let host = DeviceIdentity()
+        let viewerIdentity = DeviceIdentity()
+        let model = MacViewerModel(identity: viewerIdentity)
+        var offers: [[String: Any]] = []
+        model.onConnectForTesting = { offers.append($0) }
+        try model.prepareConnectionForTesting(invitation: "http://127.0.0.1:1/#host=\(host.id)&key=\(host.publicKey)", nonce: "offer-1", userInitiated: true)
+
+        func busyMessage(sessionID: String?, nonce: String, signer: DeviceIdentity = host) throws -> [String: Any] {
+            var payload: [String: Any] = ["hostID": host.id, "peerID": viewerIdentity.id, "nonce": nonce]
+            if let sessionID { payload["sessionID"] = sessionID }
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            return ["type": "reject", "from": host.id, "body": [
+                "reason": "busy", "payload": data.base64URL,
+                "signature": try signer.sign(data, domain: "wai-remote/busy/v1")
+            ]]
+        }
+
+        // First explicit user click seamlessly sends signed replaceSessionID takeover.
+        model.receiveSignal(try busyMessage(sessionID: "session-A", nonce: "offer-1"))
+        XCTAssertEqual(offers.count, 1)
+        let takeoverPayload = try XCTUnwrap(Data(base64URL: try XCTUnwrap(offers.first?["payload"] as? String)))
+        let takeoverObj = try XCTUnwrap(JSONSerialization.jsonObject(with: takeoverPayload) as? [String: Any])
+        XCTAssertEqual(takeoverObj["replaceSessionID"] as? String, "session-A")
+        let nextNonce = try XCTUnwrap(takeoverObj["nonce"] as? String)
+
+        // A second busy race does NOT auto-loop — it surfaces explicit switch confirmation.
+        model.receiveSignal(try busyMessage(sessionID: "session-B", nonce: nextNonce))
+        XCTAssertEqual(offers.count, 1)
+        XCTAssertTrue(model.connectionBusy)
+        XCTAssertTrue(model.canSwitchConnection)
+
+        // Forged busy signature is rejected and disconnects cleanly.
+        try model.prepareConnectionForTesting(invitation: "http://127.0.0.1:1/#host=\(host.id)&key=\(host.publicKey)", nonce: "offer-2", userInitiated: true)
+        model.receiveSignal(try busyMessage(sessionID: "session-C", nonce: "offer-2", signer: DeviceIdentity()))
+        XCTAssertFalse(model.connecting)
+        XCTAssertFalse(model.canSwitchConnection)
+    }
 }

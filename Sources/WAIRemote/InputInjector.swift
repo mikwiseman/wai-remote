@@ -59,6 +59,24 @@ struct ScrollEventBuilder {
     }
 }
 
+/// Computes HID mouse deltas, adding outward edge pressure when the remote
+/// pointer reaches a display border so macOS auto-hidden Dock and Menu Bar reveal.
+enum EdgePush {
+    static let threshold = 0.002
+    static let pushDelta: Int64 = 8
+
+    static func adjustedDelta(normalizedX x: Double, normalizedY y: Double,
+                              rawDeltaX: Int64, rawDeltaY: Int64) -> (x: Int64, y: Int64) {
+        var dx = rawDeltaX
+        var dy = rawDeltaY
+        if x <= threshold { dx = min(dx, -pushDelta) }
+        else if x >= 1 - threshold { dx = max(dx, pushDelta) }
+        if y <= threshold { dy = min(dy, -pushDelta) }
+        else if y >= 1 - threshold { dy = max(dy, pushDelta) }
+        return (dx, dy)
+    }
+}
+
 final class InputInjector {
     var bounds = CGDisplayBounds(CGMainDisplayID())
     private(set) var windowTarget: WindowInputTarget?
@@ -97,6 +115,12 @@ final class InputInjector {
             delivery.submit(coalescingPointerMove: message.type == "pointer" && message.action == "move") { current in
                 deliver(message, current)
             }
+        }
+    }
+    func performSystemAction(_ action: String) {
+        delivery.submit { [events] current in
+            guard current() else { return }
+            events.performSystemAction(action)
         }
     }
     static let keyCodes = InjectedEvents.keyCodes
@@ -213,6 +237,11 @@ private final class InjectedEvents {
                 hovered = p
                 return
             }
+            if action == "down", b == 2, independentPointer,
+               destination.window?.showDockMenu(at: p, if: isCurrent) == true {
+                outcome = .axPress
+                return
+            }
             if action == "down", b == 0 {
                 let singleClick = (m.clickCount ?? 1) <= 1
                 let eligible = singleClick && keys.isEmpty && buttons.isEmpty && (m.modifiers ?? []).isEmpty
@@ -289,8 +318,16 @@ private final class InjectedEvents {
                 }
                 event?.setDoubleValueField(.mouseEventPressure, value: buttons.isEmpty || action == "up" ? 0 : 1)
                 if action == "move" {
-                    event?.setIntegerValueField(.mouseEventDeltaX, value: Int64((p.x - previousPoint.x).rounded()))
-                    event?.setIntegerValueField(.mouseEventDeltaY, value: Int64((p.y - previousPoint.y).rounded()))
+                    let rawDX = Int64((p.x - previousPoint.x).rounded())
+                    let rawDY = Int64((p.y - previousPoint.y).rounded())
+                    if destination == .system {
+                        let pushed = EdgePush.adjustedDelta(normalizedX: x, normalizedY: y, rawDeltaX: rawDX, rawDeltaY: rawDY)
+                        event?.setIntegerValueField(.mouseEventDeltaX, value: pushed.x)
+                        event?.setIntegerValueField(.mouseEventDeltaY, value: pushed.y)
+                    } else {
+                        event?.setIntegerValueField(.mouseEventDeltaX, value: rawDX)
+                        event?.setIntegerValueField(.mouseEventDeltaY, value: rawDY)
+                    }
                 }
                 // Taps from touch viewers arrive without a preceding move.
                 post(event, hover: action == "down" && hovered != p, activating: activating)
@@ -353,6 +390,39 @@ private final class InjectedEvents {
         for (code, target) in keys { let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false); event?.flags = []; post(event, to: target, releasing: true) }
         buttons.removeAll(); keys.removeAll(); clickCounts.removeAll(); clickSequence.reset()
         desktop.liftHeld(); destination = .unavailable; buttonDestination = .unavailable; lastClickDestination = .unavailable
+    }
+    func performSystemAction(_ action: String) {
+        guard allowed else { return }
+        func postGlobalKey(_ code: CGKeyCode, flags: CGEventFlags) {
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+                event.flags = flags
+                event.setIntegerValueField(.eventSourceUserData, value: 0x574149)
+                event.post(tap: .cghidEventTap)
+            }
+        }
+        switch action {
+        case "spotlight":
+            // Triggers Spotlight, Raycast, or whichever launcher owns Command-Space.
+            postGlobalKey(49, flags: .maskCommand)
+        case "dock":
+            // Native macOS global shortcut to reveal or toggle auto-hidden Dock on any edge.
+            postGlobalKey(2, flags: [.maskCommand, .maskAlternate])
+        case "missionControl":
+            DispatchQueue.main.async {
+                let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+        case "appSwitcher":
+            postGlobalKey(48, flags: .maskCommand)
+        case "spaceLeft":
+            postGlobalKey(123, flags: .maskControl)
+        case "spaceRight":
+            postGlobalKey(124, flags: .maskControl)
+        case "showDesktop":
+            postGlobalKey(103, flags: [])
+        default: break
+        }
     }
     func resetSession() { liftHeld(); desktop.reset() }
     private static func flags(_ modifiers: [String]) -> CGEventFlags {

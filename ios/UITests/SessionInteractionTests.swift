@@ -92,7 +92,11 @@ final class SessionInteractionTests: XCTestCase {
         XCTAssertEqual(try pointerEvents().count, beforeMenu, "Dismissing an overlay must not activate the desktop underneath.")
         try tapRenderedCenter("menu-dismissed")
         let beforeMode = try pointerEvents().count
-        app.buttons["Рисовать"].tap(); app.buttons["Управлять"].tap()
+        app.buttons["Ещё"].tap()
+        XCTAssertTrue(app.buttons["Рисовать"].waitForExistence(timeout: 3))
+        app.buttons["Рисовать"].tap()
+        XCTAssertTrue(app.buttons["Управлять"].waitForExistence(timeout: 3))
+        app.buttons["Управлять"].tap()
         XCTAssertEqual(try pointerEvents().count, beforeMode)
         try tapRenderedCenter("control-restored")
     }

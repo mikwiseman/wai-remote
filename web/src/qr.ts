@@ -3,12 +3,12 @@ import jsQR from 'jsqr';
 /** Camera frames and selected images stay on this device. */
 export function installQRScanner(validate: (text:string)=>Promise<string|undefined>, onInvitation:(text:string)=>void) {
   const dialog=document.createElement('dialog');
-  dialog.className='qr-dialog';
+  dialog.className='qr-dialog glass-surface';
   dialog.setAttribute('aria-labelledby','qrTitle');
-  dialog.innerHTML=`<div class="qr-heading"><h2 id="qrTitle">Подключиться по QR-коду</h2><button type="button" class="qr-close" aria-label="Закрыть сканер">Закрыть</button></div>
+  dialog.innerHTML=`<div class="qr-heading"><h2 id="qrTitle">Подключиться по QR-коду</h2><button type="button" class="qr-close btn" aria-label="Закрыть сканер">Закрыть</button></div>
     <video class="qr-camera" autoplay muted playsinline aria-hidden="true"></video>
     <p class="qr-status" role="status">Наведите камеру на QR-код в WAI Remote.</p>
-    <button type="button" class="qr-file">Открыть изображение QR-кода</button><input type="file" accept="image/*" hidden>
+    <button type="button" class="qr-file btn btn-primary">Открыть изображение QR-кода</button><input type="file" accept="image/*" hidden>
     <p class="qr-note">Новое устройство подключится после разрешения владельца Mac.</p>`;
   document.body.append(dialog);
   const video=dialog.querySelector('video')!, message=dialog.querySelector('.qr-status')!;

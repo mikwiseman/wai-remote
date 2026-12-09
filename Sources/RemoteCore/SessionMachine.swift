@@ -79,6 +79,14 @@ public final class SessionMachine {
             guard canControl(m), let text = m.text, !text.isEmpty, text.utf16.count <= 4096,
                   !text.contains("\0") else { return e }
             e.input = m
+        case "systemAction":
+            guard canControl(m), let action = m.action, Self.allowedSystemActions.contains(action) else { return e }
+            if action == "display" {
+                guard let target = m.key, !target.isEmpty, target.utf8.count <= 64 else { return e }
+            } else if action == "pointerMode" {
+                guard let mode = m.key, mode == "system" || mode == "independent" else { return e }
+            }
+            e.systemAction = m
         case "strokeBegin", "strokeAppend", "strokeEnd", "strokeCancel":
             guard !locallyPaused, state.permissions.annotate, state.mode == .draw,
                   m.modeGeneration == state.modeGeneration, m.layerEpoch == ink.epoch,
@@ -113,7 +121,7 @@ public final class SessionMachine {
         guard m.inputEpoch == state.inputEpoch else { return "epoch" }
         guard m.surfaceID == state.surface.id, m.geometryRevision == state.surface.revision else { return "geometry" }
         guard m.sequence >= state.nextSequence else { return "sequence" }
-        let control = ["pointer", "key", "text"].contains(m.type)
+        let control = ["pointer", "key", "text", "systemAction"].contains(m.type)
         let ink = m.type.hasPrefix("stroke") || ["laser", "erase", "undo", "redo", "clear"].contains(m.type)
         if control && !state.permissions.control || ink && !state.permissions.annotate { return "permission" }
         if control && !canControl(m) || m.type == "mode" { return "mode" }
@@ -137,6 +145,27 @@ public final class SessionMachine {
     @discardableResult public func resume() -> SessionEffects {
         locallyPaused = false; state.mode = .control
         return invalidate(reason: "host-resumed")
+    }
+    public static let allowedSystemActions: Set<String> = [
+        "spotlight", "missionControl", "dock", "appSwitcher", "spaceLeft", "spaceRight", "showDesktop", "display", "pointerMode"
+    ]
+    @discardableResult public func switchSurface(_ next: Surface) -> SessionEffects {
+        guard next.width > 0, next.height > 0, next != state.surface else { return .init() }
+        state.surface = next
+        ink.clearAll(); state.layerEpoch = ink.epoch
+        return invalidate(reason: "surface-switched")
+    }
+    @discardableResult public func setDisplays(_ displays: [DisplayInfo]?) -> SessionEffects {
+        guard state.displays != displays else { return .init() }
+        state.displays = displays
+        var e = SessionEffects(); e.accepted = true; e.stateChanged = true
+        return e
+    }
+    @discardableResult public func setIndependentPointer(_ enabled: Bool?) -> SessionEffects {
+        guard state.independentPointer != enabled else { return .init() }
+        state.independentPointer = enabled
+        var e = SessionEffects(); e.accepted = true; e.releaseInput = true; e.stateChanged = true
+        return e
     }
     @discardableResult public func resizeSurface(width: Int, height: Int) -> SessionEffects {
         guard width > 0, height > 0, width != state.surface.width || height != state.surface.height else { return .init() }

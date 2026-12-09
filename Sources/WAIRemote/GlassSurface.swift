@@ -4,43 +4,43 @@ import AppKit
 #endif
 
 #if os(macOS)
-/// Shared brand palette matching the app icon and iOS companion: deep forest and soft mint.
+/// Shared brand palette matching the app icon and iOS/Web companions: deep forest and soft mint.
 enum Brand {
     static let forest = Color(red: 0.133, green: 0.208, blue: 0.180)
-    static let forestDeep = Color(red: 0.082, green: 0.141, blue: 0.122)
+    static let forestDeep = Color(red: 0.075, green: 0.130, blue: 0.112)
     static let mint = Color(red: 0.875, green: 0.949, blue: 0.784)
-    static let emerald = Color(red: 0.118, green: 0.396, blue: 0.294)
+    static let emerald = Color(red: 0.118, green: 0.420, blue: 0.310)
 
     /// Mint reads effortlessly on dark surfaces; on light ones the same hue deepens for crisp contrast.
     static let accent = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(red: 0.875, green: 0.949, blue: 0.784, alpha: 1)
-            : NSColor(red: 0.118, green: 0.396, blue: 0.294, alpha: 1)
+            : NSColor(red: 0.118, green: 0.420, blue: 0.310, alpha: 1)
     })
 
     /// High-contrast foreground on top of `Brand.accent` fills.
     static let onAccent = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.082, green: 0.141, blue: 0.122, alpha: 1)
+            ? NSColor(red: 0.075, green: 0.130, blue: 0.112, alpha: 1)
             : .white
     })
 
     static let canvas = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.055, green: 0.075, blue: 0.067, alpha: 1)
-            : NSColor(red: 0.965, green: 0.974, blue: 0.957, alpha: 1)
+            ? NSColor(red: 0.052, green: 0.074, blue: 0.066, alpha: 1)
+            : NSColor(red: 0.955, green: 0.968, blue: 0.950, alpha: 1)
     })
 
-    static let cardFill = Color(nsColor: NSColor(name: nil) { appearance in
+    static let solidCard = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.105, green: 0.145, blue: 0.129, alpha: 0.80)
-            : NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.86)
+            ? NSColor(red: 0.115, green: 0.155, blue: 0.139, alpha: 0.96)
+            : NSColor(red: 0.995, green: 0.998, blue: 0.993, alpha: 0.96)
     })
 
-    static let cardBorder = Color(nsColor: NSColor(name: nil) { appearance in
+    static let hairline = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.875, green: 0.949, blue: 0.784, alpha: 0.13)
-            : NSColor(red: 0.133, green: 0.208, blue: 0.180, alpha: 0.09)
+            ? NSColor(red: 0.875, green: 0.949, blue: 0.784, alpha: 0.14)
+            : NSColor(red: 0.133, green: 0.208, blue: 0.180, alpha: 0.10)
     })
 
     static func color(hex: String) -> Color {
@@ -70,7 +70,7 @@ struct BrandArrow: Shape {
     }
 }
 
-/// Groups sibling Liquid Glass controls on macOS 26 so their refractions blend cleanly.
+/// Groups sibling Liquid Glass controls on macOS 26+ so their refractions blend and morph cleanly.
 struct GlassGroup<Content: View>: View {
     var spacing: CGFloat = 12
     @ViewBuilder var content: Content
@@ -84,8 +84,8 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
-/// Crisp primary brand button for content cards and forms — guaranteed contrast in both Light and Dark mode.
-struct BrandPrimaryButtonStyle: ButtonStyle {
+/// Fallback primary button for macOS 15; macOS 26+ uses native `.glassProminent`.
+struct FallbackPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -96,22 +96,21 @@ struct BrandPrimaryButtonStyle: ButtonStyle {
         let fg = scheme == .dark ? Brand.forestDeep : Color.white
         configuration.label
             .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(fg.opacity(isEnabled ? 1 : 0.72))
+            .foregroundStyle(fg.opacity(isEnabled ? 1 : 0.65))
             .padding(.horizontal, 16)
-            .frame(minHeight: 36)
+            .frame(minHeight: 34)
             .background(
                 fill.opacity(isEnabled ? (configuration.isPressed ? 0.84 : (hovering ? 0.92 : 1)) : 0.34),
-                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                in: Capsule()
             )
-            .shadow(color: fill.opacity(isEnabled ? (scheme == .dark ? 0.16 : 0.22) : 0), radius: 8, y: 3)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .animation(reduceMotion ? .none : .spring(duration: 0.2, bounce: 0.25), value: configuration.isPressed)
             .onHover { hovering = $0 }
     }
 }
 
-/// Restrained secondary/destructive button for content cards — crisp hairline and tactile press feedback.
-struct BrandSecondaryButtonStyle: ButtonStyle {
+/// Fallback secondary/destructive button for macOS 15; macOS 26+ uses native `.glass`.
+struct FallbackSecondaryButtonStyle: ButtonStyle {
     var destructive = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var scheme
@@ -124,20 +123,14 @@ struct BrandSecondaryButtonStyle: ButtonStyle {
             : .primary
         let bg: Color = destructive
             ? Color.red.opacity(hovering ? 0.16 : 0.10)
-            : (scheme == .dark ? Color.white.opacity(hovering ? 0.13 : 0.08) : Color.black.opacity(hovering ? 0.09 : 0.05))
-        let border: Color = destructive
-            ? Color.red.opacity(scheme == .dark ? 0.30 : 0.22)
-            : Brand.cardBorder
+            : (scheme == .dark ? Color.white.opacity(hovering ? 0.14 : 0.09) : Color.black.opacity(hovering ? 0.09 : 0.05))
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(fg.opacity(isEnabled ? 1 : 0.4))
-            .padding(.horizontal, 13)
-            .frame(minHeight: 34)
-            .background(bg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(border, lineWidth: 0.75)
-            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .background(bg, in: Capsule())
+            .overlay { Capsule().strokeBorder(destructive ? Color.red.opacity(0.24) : Brand.hairline, lineWidth: 0.75) }
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .animation(reduceMotion ? .none : .spring(duration: 0.2, bounce: 0.25), value: configuration.isPressed)
             .onHover { hovering = $0 }
@@ -146,12 +139,20 @@ struct BrandSecondaryButtonStyle: ButtonStyle {
 #endif
 
 extension View {
-    func remoteGlass(cornerRadius: CGFloat = 24) -> some View {
-        modifier(RemoteGlass(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: false, darkTint: false))
+    func remoteGlass(cornerRadius: CGFloat = 22) -> some View {
+        modifier(RemoteGlass(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: false, darkTint: false, accentTint: false))
     }
 
-    func remoteGlass<S: InsettableShape>(in shape: S, interactive: Bool = false, darkTint: Bool = false) -> some View {
-        modifier(RemoteGlass(shape: shape, interactive: interactive, darkTint: darkTint))
+    func remoteGlass<S: InsettableShape>(in shape: S, interactive: Bool = false, darkTint: Bool = false, accentTint: Bool = false) -> some View {
+        modifier(RemoteGlass(shape: shape, interactive: interactive, darkTint: darkTint, accentTint: accentTint))
+    }
+
+    @ViewBuilder func remoteGlassID(_ id: String, in namespace: Namespace.ID) -> some View {
+        if #available(macOS 26, iOS 26, *) {
+            glassEffectID(id, in: namespace)
+        } else {
+            self
+        }
     }
 
     @ViewBuilder func remotePrimaryButton() -> some View {
@@ -163,16 +164,34 @@ extension View {
     }
 
     #if os(macOS)
-    func remoteAccentButton() -> some View {
-        buttonStyle(BrandPrimaryButtonStyle())
+    @ViewBuilder func remoteAccentButton() -> some View {
+        if #available(macOS 26, *) {
+            buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .tint(Brand.emerald)
+        } else {
+            buttonStyle(FallbackPrimaryButtonStyle())
+        }
     }
 
-    func remoteSecondaryButton(destructive: Bool = false) -> some View {
-        buttonStyle(BrandSecondaryButtonStyle(destructive: destructive))
+    @ViewBuilder func remoteSecondaryButton(destructive: Bool = false) -> some View {
+        if #available(macOS 26, *) {
+            if destructive {
+                buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .tint(.red)
+            } else {
+                buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+            }
+        } else {
+            buttonStyle(FallbackSecondaryButtonStyle(destructive: destructive))
+        }
     }
 
-    func remoteCard(cornerRadius: CGFloat = 20, highlighted: Bool = false) -> some View {
-        modifier(RemoteCard(cornerRadius: cornerRadius, highlighted: highlighted))
+    func remoteCard(cornerRadius: CGFloat = 20, highlighted: Bool = false, interactive: Bool = false) -> some View {
+        remoteGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                    interactive: interactive, darkTint: false, accentTint: highlighted)
     }
     #endif
 }
@@ -181,36 +200,38 @@ private struct RemoteGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
     let darkTint: Bool
+    let accentTint: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        let baseFill: Color = darkTint
-            ? Brand.forestDeep.opacity(reduceTransparency ? 0.96 : 0.82)
-            : (scheme == .dark
-                ? Color(red: 0.115, green: 0.155, blue: 0.138).opacity(reduceTransparency ? 0.96 : 0.78)
-                : Color.white.opacity(reduceTransparency ? 0.96 : 0.78))
-        let rim: Color = darkTint
-            ? Brand.mint.opacity(0.18)
-            : Brand.cardBorder
-        let plated = content
-            .background(baseFill, in: shape)
-            .overlay { shape.strokeBorder(rim, lineWidth: 0.75) }
         if reduceTransparency {
-            plated.shadow(color: Color.black.opacity(darkTint ? 0.38 : (scheme == .dark ? 0.28 : 0.07)), radius: darkTint ? 18 : 12, y: 5)
+            content
+                .background(darkTint ? Brand.forestDeep.opacity(0.96) : Brand.solidCard, in: shape)
+                .overlay {
+                    shape.strokeBorder(accentTint ? Brand.accent.opacity(0.45) : Brand.hairline, lineWidth: accentTint ? 1.2 : 0.75)
+                }
         } else if #available(macOS 26, *) {
-            plated.glassEffect(interactive ? Glass.regular.interactive() : .regular, in: shape)
+            let base: Glass = darkTint
+                ? .regular.tint(Brand.forestDeep.opacity(0.48))
+                : accentTint
+                    ? .regular.tint(Brand.accent.opacity(scheme == .dark ? 0.18 : 0.10))
+                    : .regular
+            content.glassEffect(interactive ? base.interactive() : base, in: shape)
         } else {
-            plated
+            content
                 .background(darkTint ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.regularMaterial), in: shape)
-                .shadow(color: Color.black.opacity(darkTint ? 0.38 : (scheme == .dark ? 0.28 : 0.07)), radius: darkTint ? 18 : 12, y: 5)
+                .overlay {
+                    shape.strokeBorder(accentTint ? Brand.accent.opacity(0.40) : Brand.hairline, lineWidth: accentTint ? 1.1 : 0.75)
+                }
+                .shadow(color: Color.black.opacity(scheme == .dark ? 0.24 : 0.06), radius: 12, y: 4)
         }
         #else
         if reduceTransparency {
             content.background(.background, in: shape)
         } else if #available(iOS 26, *) {
-            let base = darkTint ? Glass.regular.tint(.black.opacity(0.45)) : Glass.regular
+            let base = darkTint ? Glass.regular.tint(.black.opacity(0.42)) : Glass.regular
             content.glassEffect(interactive ? base.interactive() : base, in: shape)
         } else {
             content.background(darkTint ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.regularMaterial), in: shape)
@@ -220,26 +241,7 @@ private struct RemoteGlass<S: InsettableShape>: ViewModifier {
 }
 
 #if os(macOS)
-private struct RemoteCard: ViewModifier {
-    let cornerRadius: CGFloat
-    let highlighted: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let border = highlighted
-            ? (scheme == .dark ? Brand.mint.opacity(0.45) : Brand.emerald.opacity(0.45))
-            : Brand.cardBorder
-        content
-            .background(Brand.cardFill, in: shape)
-            .overlay {
-                shape.strokeBorder(border, lineWidth: highlighted ? 1.2 : 0.75)
-            }
-            .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.05), radius: scheme == .dark ? 14 : 10, y: 4)
-    }
-}
-
-/// Quiet ambient backdrop: warm alabaster with mint glow in light mode, obsidian forest in dark mode.
+/// Atmospheric canvas that gives Liquid Glass real color and depth to refract in Light and Dark mode.
 struct RemoteBackdrop: View {
     var forceDark = false
     @Environment(\.colorScheme) private var scheme
@@ -249,23 +251,22 @@ struct RemoteBackdrop: View {
     var body: some View {
         ZStack {
             if forceDark {
-                Color(red: 0.045, green: 0.065, blue: 0.058)
+                Color(red: 0.042, green: 0.064, blue: 0.056)
             } else {
                 Brand.canvas
             }
             RadialGradient(
-                colors: [Brand.mint.opacity(dark ? 0.14 : 0.42), .clear],
+                colors: [Brand.mint.opacity(dark ? 0.18 : 0.56), .clear],
                 center: .topTrailing,
-                startRadius: 0,
+                startRadius: 10,
                 endRadius: 520
             )
-            if dark {
-                LinearGradient(
-                    colors: [Brand.forest.opacity(0.50), .clear],
-                    startPoint: .top,
-                    endPoint: .center
-                )
-            }
+            RadialGradient(
+                colors: [Brand.emerald.opacity(dark ? 0.26 : 0.14), .clear],
+                center: .bottomLeading,
+                startRadius: 20,
+                endRadius: 460
+            )
         }
         .ignoresSafeArea()
     }

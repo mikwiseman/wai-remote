@@ -83,6 +83,8 @@ final class RemoteScreenView: NSView, NSTextInputClient {
     private var panOffset = CGPoint.zero
     private var zoomRevision = 0
     private var marked = NSAttributedString(string: "")
+    private static let edgeSnapMargin: CGFloat = 12
+    private static let innerEdgeSnap: Double = 0.003
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -168,17 +170,26 @@ final class RemoteScreenView: NSView, NSTextInputClient {
     }
     override func updateTrackingAreas() {
         for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self))
         super.updateTrackingAreas()
     }
-    private func point(_ event: NSEvent, clamp: Bool = false) -> InkPoint? {
+    private func snapEdge(_ value: Double) -> Double {
+        if value <= Self.innerEdgeSnap { return 0 }
+        if value >= 1 - Self.innerEdgeSnap { return 1 }
+        return value
+    }
+    private func point(_ event: NSEvent, clamp: Bool = false, snapNearEdge: Bool = false) -> InkPoint? {
         let local = convert(event.locationInWindow, from: nil), frame = videoFrame
         guard frame.width > 0, frame.height > 0 else { return nil }
-        let nx = (local.x - frame.minX) / frame.width
-        let ny = (local.y - frame.minY) / frame.height
-        if (0...1).contains(nx) && (0...1).contains(ny) { return InkPoint(nx, ny) }
-        guard clamp else { return nil }
-        return InkPoint(min(1, max(0, nx)), min(1, max(0, ny)))
+        let nx = Double((local.x - frame.minX) / frame.width)
+        let ny = Double((local.y - frame.minY) / frame.height)
+        if (0...1).contains(nx) && (0...1).contains(ny) {
+            return snapNearEdge ? InkPoint(snapEdge(nx), snapEdge(ny)) : InkPoint(nx, ny)
+        }
+        if clamp || (snapNearEdge && frame.insetBy(dx: -Self.edgeSnapMargin, dy: -Self.edgeSnapMargin).contains(local)) {
+            return InkPoint(snapEdge(min(1, max(0, nx))), snapEdge(min(1, max(0, ny))))
+        }
+        return nil
     }
     private func followZoomedPointer(_ event: NSEvent) {
         guard zoom > 1.001, bounds.width > 0, bounds.height > 0 else { return }
@@ -196,7 +207,7 @@ final class RemoteScreenView: NSView, NSTextInputClient {
     }
     private func pointer(_ action: String, _ event: NSEvent, button: Int = 0) {
         if action == "move" && pressedButtons.isEmpty { followZoomedPointer(event) }
-        guard let point = point(event, clamp: !pressedButtons.isEmpty) else { return }
+        guard let point = point(event, clamp: !pressedButtons.isEmpty, snapNearEdge: action == "move" && !model.canDraw) else { return }
         if action == "down" { window?.makeFirstResponder(self); pressedButtons.insert(button) }
         if model.canDraw, button == 0 {
             if model.tool == .eraser {
@@ -218,6 +229,14 @@ final class RemoteScreenView: NSView, NSTextInputClient {
             model.pointer(action, at: point, button: button, modifiers: modifiers(event), clickCount: action == "down" ? event.clickCount : nil)
         }
         if action == "up" { pressedButtons.remove(button) }
+    }
+    override func mouseExited(with event: NSEvent) {
+        // Reaching past the viewport edge delivers one final clamped edge move
+        // so fast sweeps still trigger the remote Mac's auto-hidden Dock or Menu Bar.
+        guard model.canControl, pressedButtons.isEmpty,
+              let edge = point(event, clamp: true, snapNearEdge: true),
+              edge.x == 0 || edge.x == 1 || edge.y == 0 || edge.y == 1 else { return }
+        model.pointer("move", at: edge, button: 0, modifiers: modifiers(event))
     }
     private func erase(at point: InkPoint) {
         let frame = videoFrame
@@ -317,7 +336,11 @@ final class RemoteScreenView: NSView, NSTextInputClient {
             .compactMap { (flag: NSEvent.ModifierFlags, name: String) in event.modifierFlags.contains(flag) ? name : nil }
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, model.canControl, event.modifierFlags.contains(.command) else { return false }
+        guard window?.firstResponder === self else { return false }
+        if model.canDraw, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command, event.keyCode == 6 {
+            model.editInk("undo"); return true
+        }
+        guard model.canControl, event.modifierFlags.contains(.command) else { return false }
         // Exact modifier sets: every other combination belongs to the remote Mac.
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         // Always leave an escape hatch and the app's own Quit shortcut on this Mac.
@@ -345,7 +368,23 @@ final class RemoteScreenView: NSView, NSTextInputClient {
     @objc func cut(_ sender: Any?) { model.key("KeyX", modifiers: ["Meta"]) }
     override func selectAll(_ sender: Any?) { model.key("KeyA", modifiers: ["Meta"]) }
     override func keyDown(with event: NSEvent) {
+        if model.canDraw {
+            if event.keyCode == 53 { model.changeMode(.control) }
+            return
+        }
         guard model.canControl else { return }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        // Non-conflicting shortcuts for remote macOS system actions local macOS normally intercepts.
+        if flags == [.control, .option] {
+            switch event.keyCode {
+            case 49: model.systemAction("spotlight"); return
+            case 2: model.systemAction("dock"); return
+            case 126: model.systemAction("missionControl"); return
+            case 123: model.systemAction("spaceLeft"); return
+            case 124: model.systemAction("spaceRight"); return
+            default: break
+            }
+        }
         if event.modifierFlags.intersection([.command, .control]).isEmpty,
            ![36,48,51,53,76,96,97,98,99,100,101,103,109,111,115,116,117,118,119,120,121,122,123,124,125,126].contains(event.keyCode) {
             interpretKeyEvents([event])
@@ -438,7 +477,7 @@ struct ViewerWindowView: View {
     }
 
     private var connectingOverlay: some View {
-        let active = model.connecting || model.connected
+        let active = (model.connecting || model.connected) && !model.connectionBusy
         return ZStack {
             RemoteBackdrop(forceDark: true)
             VStack(spacing: 0) {
@@ -457,7 +496,7 @@ struct ViewerWindowView: View {
                                 )
                         }
                     }
-                    Image(systemName: active ? "display" : "wifi.slash")
+                    Image(systemName: active ? "display" : (model.connectionBusy ? "display.2" : "wifi.slash"))
                         .font(.system(size: 28, weight: .medium))
                         .foregroundStyle(Brand.mint)
                         .frame(width: 78, height: 78)
@@ -471,7 +510,7 @@ struct ViewerWindowView: View {
                     .font(.system(size: 28, weight: .bold))
                     .tracking(-0.5)
                     .foregroundStyle(.white)
-                    .padding(.top, 36)
+                    .padding(.top, 34)
 
                 Text(model.status)
                     .font(.system(size: 15, weight: .semibold))
@@ -481,13 +520,28 @@ struct ViewerWindowView: View {
                 if !model.detail.isEmpty {
                     Text(model.detail)
                         .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(.white.opacity(0.65))
                         .multilineTextAlignment(.center)
                         .lineSpacing(3)
                         .padding(.top, 6)
                 }
 
-                if !active {
+                if model.connectionBusy {
+                    GlassGroup(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button("Отменить") { model.disconnect() }
+                                .remoteSecondaryButton()
+                                .controlSize(.large)
+                            Button(model.canSwitchConnection ? "Подключиться здесь" : "Повторить") {
+                                if model.canSwitchConnection { model.switchConnection() }
+                                else { model.retryConnection() }
+                            }
+                            .remoteAccentButton()
+                            .controlSize(.large)
+                        }
+                    }
+                    .padding(.top, 26)
+                } else if !active {
                     Button("Подключиться снова") { model.connect() }
                         .remoteAccentButton()
                         .controlSize(.large)
@@ -519,116 +573,89 @@ private struct FloatingOverlay<Content: View>: NSViewRepresentable {
     }
 }
 
+/// Optional Liquid Glass drawing bar — appears only when the user enables annotation.
 private struct ViewerDrawingDock: View {
     @ObservedObject var model: MacViewerModel
     @Namespace private var toolSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let tools: [DrawingTool] = [.pen, .marker, .arrow, .eraser]
-    private static let widths: [Double] = [2, 4, 8]
+    private static let inks = Array(zip(InkStore.colors, ["Коралловый", "Синий", "Жёлтый", "Зелёный"]))
+    private static let widths: [(Double, String)] = [(2, "Тонкая"), (4, "Средняя"), (8, "Толстая")]
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 2) {
-                ForEach(Self.tools) { tool in
-                    let selected = model.tool == tool
-                    Button {
-                        withAnimation(reduceMotion ? .none : .spring(duration: 0.25, bounce: 0.2)) {
-                            model.tool = tool
-                        }
-                    } label: {
-                        Image(systemName: tool.symbol)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(selected ? Brand.forest : .white)
-                            .frame(width: 34, height: 34)
-                            .background {
-                                if selected {
-                                    Circle()
-                                        .fill(Brand.mint)
-                                        .matchedGeometryEffect(id: "drawTool", in: toolSelection)
-                                }
-                            }
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(tool.title)
-                    .accessibilityLabel(tool.title)
-                }
-            }
-
-            dockDivider
-
+        GlassGroup(spacing: 10) {
             HStack(spacing: 6) {
-                ForEach(InkStore.colors, id: \.self) { hex in
-                    let selected = model.color == hex
-                    Button {
-                        model.color = hex
-                    } label: {
-                        Circle()
-                            .fill(Brand.color(hex: hex))
-                            .frame(width: 17, height: 17)
-                            .overlay {
-                                if selected {
-                                    Circle().stroke(.white, lineWidth: 2).padding(-3)
-                                }
+                HStack(spacing: 2) {
+                    ForEach(Self.tools) { tool in
+                        let selected = model.tool == tool
+                        Button {
+                            withAnimation(reduceMotion ? .none : .spring(duration: 0.25, bounce: 0.2)) {
+                                model.tool = tool
                             }
-                            .frame(width: 26, height: 26)
-                            .contentShape(Circle())
+                        } label: {
+                            Image(systemName: tool.symbol)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(selected ? Brand.forest : .white)
+                                .frame(width: 34, height: 34)
+                                .background {
+                                    if selected {
+                                        Circle()
+                                            .fill(Brand.mint)
+                                            .matchedGeometryEffect(id: "drawTool", in: toolSelection)
+                                    }
+                                }
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(tool.title)
+                        .accessibilityLabel(tool.title)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Цвет \(hex)")
                 }
-            }
 
-            dockDivider
-
-            HStack(spacing: 2) {
-                ForEach(Self.widths, id: \.self) { value in
-                    let selected = model.width == value
-                    Button {
-                        model.width = value
-                    } label: {
-                        Circle()
-                            .fill(selected ? Brand.mint : .white.opacity(0.45))
-                            .frame(width: 5 + value * 1.1, height: 5 + value * 1.1)
-                            .frame(width: 24, height: 26)
-                            .contentShape(Circle())
+                Menu {
+                    Picker("Цвет", selection: $model.color) {
+                        ForEach(Self.inks, id: \.0) { ink in
+                            Text(ink.1).tag(ink.0)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .help("Толщина линии")
-                    .accessibilityLabel("Толщина \(Int(value))")
-                }
-            }
-
-            dockDivider
-
-            HStack(spacing: 2) {
-                dockAction(symbol: "arrow.uturn.backward", label: "Отменить") { model.editInk("undo") }
-                dockAction(symbol: "trash", label: "Очистить все рисунки") { model.editInk("clear") }
-                Button {
-                    model.changeMode(.control)
+                    Divider()
+                    Picker("Толщина", selection: $model.width) {
+                        ForEach(Self.widths, id: \.0) { width in
+                            Text(width.1).tag(width.0)
+                        }
+                    }
                 } label: {
-                    Text("Готово")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Brand.forestDeep)
-                        .padding(.horizontal, 13)
-                        .frame(height: 32)
-                        .background(Brand.mint, in: Capsule())
+                    Circle()
+                        .fill(Brand.color(hex: model.color))
+                        .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1.8))
+                        .frame(width: 11 + model.width * 1.1, height: 11 + model.width * 1.1)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .padding(.leading, 4)
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 46)
-        .remoteGlass(in: Capsule(), interactive: true, darkTint: true)
-        .preferredColorScheme(.dark)
-    }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 32, height: 32)
+                .help("Цвет и толщина")
+                .accessibilityLabel("Цвет и толщина")
 
-    private var dockDivider: some View {
-        Rectangle()
-            .fill(.white.opacity(0.18))
-            .frame(width: 1, height: 20)
+                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18)
+
+                dockAction(symbol: "arrow.uturn.backward", label: "Отменить") { model.editInk("undo") }
+                dockAction(symbol: "trash", label: "Очистить рисунки") { model.editInk("clear") }
+
+                Button("Готово") {
+                    model.changeMode(.control)
+                }
+                .remoteAccentButton()
+                .controlSize(.regular)
+                .padding(.leading, 2)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 46)
+            .remoteGlass(in: Capsule(), interactive: true, darkTint: true)
+        }
+        .preferredColorScheme(.dark)
     }
 
     private func dockAction(symbol: String, label: String, action: @escaping () -> Void) -> some View {

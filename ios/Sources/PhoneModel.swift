@@ -64,6 +64,10 @@ final class PhoneModel: ObservableObject {
     var mode: RemoteMode { session.mode }
     var canControl: Bool { connected && receivedFrame && !connectionInterrupted && !session.invalidated && mode == .control && session.state?.permissions.control == true }
     var canDraw: Bool { connected && receivedFrame && !connectionInterrupted && !session.invalidated && mode == .draw && session.state?.permissions.annotate == true }
+    var displays: [DisplayInfo] { session.state?.displays ?? [] }
+    var currentDisplayID: String? { session.state?.surface.id }
+    var hostIndependentPointer: Bool { session.state?.independentPointer ?? false }
+    var canSwitchPointerMode: Bool { canControl && session.state?.surface.id.hasPrefix("window:") != true }
     var visibleStrokes: [InkStroke] { strokes.filter { previews[$0.id] == nil && !hiddenIDs.contains($0.id) } + previews.values.sorted { $0.id < $1.id } }
 
     init() {
@@ -368,6 +372,12 @@ final class PhoneModel: ObservableObject {
            action == "down" { heldButtons.insert(button) }
     }
     func rightClick() { pointer("down", at: lastCursor, button: 2); pointer("up", at: lastCursor, button: 2) }
+    func systemAction(_ action: String, target: String? = nil) {
+        guard canControl else { return }
+        _ = send("systemAction") { $0.action = action; $0.key = target }
+    }
+    func switchDisplay(_ id: String) { systemAction("display", target: id) }
+    func setHostIndependentPointer(_ enabled: Bool) { systemAction("pointerMode", target: enabled ? "independent" : "system") }
     func key(_ key: String, modifiers: [String] = []) {
         guard canControl else { return }
         for action in ["down", "up"] { send("key") { $0.key = key; $0.action = action; $0.modifiers = action == "down" ? modifiers : [] } }

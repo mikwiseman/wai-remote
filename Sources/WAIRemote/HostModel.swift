@@ -52,7 +52,12 @@ final class HostModel: ObservableObject {
     @Published private(set) var sharedWindowName: String?
     @Published private(set) var independentPointer = false
     @Published var independentPointerPreferred: Bool {
-        didSet { defaults.set(independentPointerPreferred, forKey: "independentPointerPreferred") }
+        didSet {
+            defaults.set(independentPointerPreferred, forKey: "independentPointerPreferred")
+            if oldValue != independentPointerPreferred {
+                applyPointerPreferenceLive()
+            }
+        }
     }
     let identity: DeviceIdentity
     private let defaults: UserDefaults
@@ -98,7 +103,7 @@ final class HostModel: ObservableObject {
         self.identity = identity
         self.signalSender = signalSender
         self.defaults = defaults
-        self.independentPointerPreferred = defaults.object(forKey: "independentPointerPreferred") as? Bool ?? true
+        self.independentPointerPreferred = defaults.object(forKey: "independentPointerPreferred") as? Bool ?? false
         self.peersURL = peersURL
         self.peers = KeyStore.peers(at: peersURL)
         self.disableBackgroundAccess = disableBackgroundAccess
@@ -124,6 +129,7 @@ final class HostModel: ObservableObject {
             guard let screen, screen.frame == self.capturedScreenFrame else {
                 self.stop(reason: "Обновляем общий экран…", cause: "display-changed", preservingAccess: true); return
             }
+            if let machine = self.machine { self.apply(machine.setDisplays(self.availableDisplays())) }
         })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refreshPermissions()
@@ -487,6 +493,10 @@ final class HostModel: ObservableObject {
         } else { machine = SessionMachine(surface: surface, permissions: permissions, author: offer.peerID) }
         machine?.keepsLateInput = offer.lateInput == true
         _ = machine?.setSystemControlAllowed(isLab || controlAllowed)
+        if !isLab && capturedWindow == nil {
+            _ = machine?.setDisplays(availableDisplays())
+            _ = machine?.setIndependentPointer(independentPointer)
+        }
         if !iceConfiguration.iceServers.isEmpty && iceConfiguration.expiresAt <= Date().timeIntervalSince1970 {
             stop(reason: "Обновляем параметры подключения…", cause: "relay-expired", preservingAccess: true); return
         }
@@ -586,6 +596,15 @@ final class HostModel: ObservableObject {
                 }
             }
         }
+        if let action = e.systemAction, let kind = action.action, !isLab {
+            if kind == "display", let displayID = action.key {
+                switchDisplay(to: displayID)
+            } else if kind == "pointerMode", let mode = action.key, capturedWindow == nil {
+                setIndependentPointer(mode == "independent")
+            } else {
+                injector.performSystemAction(kind)
+            }
+        }
         if let point = e.laser {
             overlay?.view.showLaser(point); labInk?.showLaser(point)
             _ = transport?.send(["type":"laser", "point":point.jsonObject()])
@@ -658,7 +677,108 @@ final class HostModel: ObservableObject {
         if !isLab { stopCapture() }
         localDrawing = false; overlay?.drawing = false; localStrokeID = nil; refreshInk()
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
-        if sharing { status = reconnecting ? "Восстанавливаем связь…" : "Доступ открыт"; detail = "Устройство отключено. Новое подключение возможно до закрытия доступа." }
+        if sharing {
+            status = reconnecting ? "Восстанавливаем связь…" : "Доступ открыт"
+            detail = "Устройство отключено. Новое подключение возможно до закрытия доступа."
+            if cause != "replaced", pending == nil, invite.isEmpty { newInvite() }
+        }
+    }
+
+    func availableDisplays() -> [DisplayInfo] {
+        let mainID = CGMainDisplayID()
+        let list = NSScreen.screens.compactMap { screen -> DisplayInfo? in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return nil }
+            let id = CGDirectDisplayID(number)
+            return DisplayInfo(id: String(id), name: screen.localizedName,
+                               width: Int(screen.frame.width), height: Int(screen.frame.height),
+                               isMain: id == mainID)
+        }
+        return list.sorted { a, b in a.isMain != b.isMain ? a.isMain : a.name < b.name }
+    }
+
+    func setIndependentPointer(_ enabled: Bool) {
+        if independentPointerPreferred != enabled {
+            independentPointerPreferred = enabled
+        } else {
+            applyPointerPreferenceLive()
+        }
+    }
+
+    private func applyPointerPreferenceLive() {
+        guard sharing, !isLab, capturedWindow == nil, let display = capturedDisplay,
+              independentPointer != independentPointerPreferred else { return }
+        if independentPointerPreferred && !DesktopInputTarget.isSupported {
+            independentPointerPreferred = false
+            status = "Независимая мышь недоступна в этой версии macOS."
+            return
+        }
+        independentPointer = independentPointerPreferred
+        injector.setIndependentPointer(independentPointer)
+        if independentPointer {
+            if remotePointer == nil { remotePointer = RemotePointer() }
+        } else {
+            remotePointer?.hide()
+        }
+        injector.excludedWindows = Set((overlay.map { [CGWindowID($0.panel.windowNumber)] } ?? []) + (remotePointer.map { [$0.windowID] } ?? []))
+        PersistentAccess.save(.init(target: independentPointer ? .independentDisplay : .display), to: defaults)
+        if let machine { apply(machine.setIndependentPointer(independentPointer)) }
+        if let capture, let peer = transport, peer.isReady {
+            restartDisplayCapture(display: display, capture: capture, peer: peer)
+        }
+    }
+
+    private func restartDisplayCapture(display: SCDisplay, capture: VideoCapture, peer: PeerTransport) {
+        var excluded = overlay.map { [CGWindowID($0.panel.windowNumber)] } ?? []
+        if viewerHasLocalPointer && independentPointer, let pointer = remotePointer {
+            excluded.append(pointer.windowID)
+        }
+        let prevTask = captureStartTask
+        captureStartTask = Task { @MainActor [weak self, weak peer, weak capture] in
+            await prevTask?.value
+            guard let self, let peer, let capture, self.capture === capture, self.transport === peer, self.sharing else { return }
+            do {
+                try Task.checkCancellation()
+                capture.stop()
+                try await capture.startDisplay(display, excluding: excluded)
+            } catch {
+                guard self.capture === capture, self.transport === peer else { return }
+                PerformanceLog.record("capture-error", ["domain": (error as NSError).domain, "code": (error as NSError).code])
+                self.stop(reason: "Не удалось переключить экран. Попробуйте снова.", cause: "capture-switch", preservingAccess: true)
+            }
+        }
+    }
+
+    func switchDisplay(to idString: String) {
+        guard sharing, !isLab, capturedWindow == nil, idString != surface.id,
+              let targetID = CGDirectDisplayID(idString),
+              let screen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32) == targetID }) else { return }
+        let generation = connectionGeneration
+        Task { @MainActor [weak self] in
+            guard let self, self.connectionGeneration == generation, self.sharing, !self.isLab, self.capturedWindow == nil else { return }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+                  let display = content.displays.first(where: { $0.displayID == targetID }) else { return }
+            guard self.connectionGeneration == generation, self.sharing else { return }
+            self.overlay?.close()
+            let newOverlay = InkOverlay(screen: screen)
+            newOverlay.view.onDraw = { [weak self] type, point in self?.drawLocally(type, point) }
+            newOverlay.onFinish = { [weak self] in if self?.localDrawing == true { self?.toggleLocalDraw() } }
+            newOverlay.onClear = { [weak self] in self?.clearInk() }
+            self.overlay = newOverlay
+            self.capturedDisplay = display
+            self.capturedScreenFrame = screen.frame
+            self.injector.bounds = CGDisplayBounds(display.displayID)
+            self.injector.excludedWindows = Set([CGWindowID(newOverlay.panel.windowNumber)] + (self.remotePointer.map { [$0.windowID] } ?? []))
+            let nextSurface = Surface(id: String(display.displayID), revision: self.surface.revision + 1,
+                                      width: Int(screen.frame.width), height: Int(screen.frame.height))
+            self.surface = nextSurface
+            if let machine = self.machine {
+                _ = machine.setDisplays(self.availableDisplays())
+                self.apply(machine.switchSurface(nextSurface))
+            }
+            if let capture = self.capture, let peer = self.transport, peer.isReady {
+                self.restartDisplayCapture(display: display, capture: capture, peer: peer)
+            }
+        }
     }
     func forget(_ id: String) {
         if machine?.author == id { disconnectViewer(cause: "peer-revoked") }

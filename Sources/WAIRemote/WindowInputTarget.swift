@@ -460,9 +460,41 @@ struct WindowInputTarget: Equatable {
         }
         return pending.isEmpty ? result : nil
     }
+    /// Right-clicking a Dock icon in independent-pointer mode opens its context menu via AX.
+    func showDockMenu(at point: CGPoint, if current: @escaping () -> Bool) -> Bool {
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock" else { return false }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.08
+        guard let hit = element(at: point, deadline: deadline) else { return false }
+        var element = hit
+        for _ in 0...3 {
+            guard let values = Self.axValues(element, [kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXParentAttribute], deadline: deadline) else { return false }
+            if values[0] as? String == "AXDockItem",
+               let bounds = Self.rect(values[1], values[2]), bounds.contains(point) {
+                guard current() else { return false }
+                AXUIElementSetMessagingTimeout(element, 0.25)
+                let result = AXUIElementPerformAction(element, kAXShowMenuAction as CFString)
+                return result == .success || result == .cannotComplete
+            }
+            guard CFGetTypeID(values[3]) == AXUIElementGetTypeID() else { return false }
+            element = values[3] as! AXUIElement
+        }
+        return false
+    }
+
     /// Stop at the nearest sheet/window. A parent document cannot authorize an
     /// action in a child sheet, even when a remote-view proxy has no top-level ID.
-    private func ownsButton(_ element: AXUIElement, topLevel: AnyObject, deadline: TimeInterval) -> Bool {
+    private func ownsButton(_ element: AXUIElement, role: String, topLevel: AnyObject, deadline: TimeInterval) -> Bool {
+        if role == "AXDockItem" {
+            var owner: pid_t = 0
+            return AXUIElementGetPid(element, &owner) == .success && owner == pid &&
+                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock"
+        }
+        if role == kAXMenuBarItemRole {
+            var owner: pid_t = 0
+            if AXUIElementGetPid(element, &owner) == .success, owner == pid {
+                return true
+            }
+        }
         if CFGetTypeID(topLevel) == AXUIElementGetTypeID() {
             return Self.axWindowID(topLevel as! AXUIElement, deadline: deadline) == windowID
         }
@@ -565,12 +597,12 @@ struct WindowInputTarget: Equatable {
             let isForeign = pid != ProcessInfo.processInfo.processIdentifier
             let pressableRole = [kAXButtonRole, kAXMenuItemRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXDisclosureTriangleRole].contains(role) ||
                 (isForeign || includingHostedPopup) && role == kAXPopUpButtonRole ||
-                isForeign && role == kAXMenuBarItemRole
+                isForeign && (role == kAXMenuBarItemRole || role == "AXDockItem")
             if pressableRole,
                enabled || isMenuItem && includingDisabledMenuItems,
                let bounds = Self.rect(values[1], values[2]), bounds.contains(point) {
                 var actions: CFArray?
-                guard ownsButton(element, topLevel: values[4], deadline: deadline) ||
+                guard ownsButton(element, role: role, topLevel: values[4], deadline: deadline) ||
                         isMenuItem && ownsMenuItem(element, at: point, deadline: deadline, excluding: excluding) else { return nil }
                 let remaining = deadline - ProcessInfo.processInfo.systemUptime
                 guard remaining > 0 else { return nil }

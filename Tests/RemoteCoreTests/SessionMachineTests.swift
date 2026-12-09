@@ -172,4 +172,63 @@ final class SessionMachineTests: XCTestCase {
         XCTAssertTrue(host.handle(WireMessage(type: "heartbeat", state: host.state), now: 1.2).accepted)
         XCTAssertTrue(host.handle(stale[0], now: 1.3).resync, "After the viewer caught up, a new stale message is answered again.")
     }
+
+    func testSystemActionsRequireControlAndValidateAllowedActionsAndTargets() {
+        let viewOnly = machine(.init(control: false, annotate: true))
+        var denied = WireMessage(type: "systemAction", state: viewOnly.state); denied.action = "dock"
+        let deniedEffect = viewOnly.handle(denied, now: 1)
+        XCTAssertFalse(deniedEffect.accepted)
+        XCTAssertEqual(deniedEffect.rejected, "permission")
+        XCTAssertNil(deniedEffect.systemAction)
+
+        let host = machine()
+        var dock = WireMessage(type: "systemAction", state: host.state); dock.action = "dock"
+        let dockEffect = host.handle(dock, now: 1)
+        XCTAssertTrue(dockEffect.accepted)
+        XCTAssertEqual(dockEffect.systemAction?.action, "dock")
+
+        var display = WireMessage(type: "systemAction", state: host.state); display.action = "display"; display.key = "2"
+        XCTAssertEqual(host.handle(display, now: 1.1).systemAction?.key, "2")
+
+        var badDisplay = WireMessage(type: "systemAction", state: host.state); badDisplay.action = "display"; badDisplay.key = ""
+        XCTAssertFalse(host.handle(badDisplay, now: 1.2).accepted)
+
+        var pointerMode = WireMessage(type: "systemAction", state: host.state); pointerMode.action = "pointerMode"; pointerMode.key = "independent"
+        XCTAssertEqual(host.handle(pointerMode, now: 1.3).systemAction?.key, "independent")
+
+        var badMode = WireMessage(type: "systemAction", state: host.state); badMode.action = "pointerMode"; badMode.key = "other"
+        XCTAssertFalse(host.handle(badMode, now: 1.4).accepted)
+
+        var forbidden = WireMessage(type: "systemAction", state: host.state); forbidden.action = "shutdown"
+        XCTAssertFalse(host.handle(forbidden, now: 1.5).accepted)
+
+        var draw = WireMessage(type: "mode", state: host.state); draw.mode = .draw; draw.modeGeneration += 1
+        XCTAssertTrue(host.handle(draw, now: 1.6).accepted)
+        var whileDrawing = WireMessage(type: "systemAction", state: host.state); whileDrawing.action = "spotlight"
+        let drawRejected = host.handle(whileDrawing, now: 1.7)
+        XCTAssertFalse(drawRejected.accepted)
+        XCTAssertEqual(drawRejected.rejected, "mode")
+    }
+
+    func testSwitchSurfaceInvalidatesEpochAndClearsPreviousDisplayCoordinates() throws {
+        let host = machine()
+        let oldClick = pointer(host.state)
+        let displays = [DisplayInfo(id: "1", name: "Built-in", width: 1512, height: 982, isMain: true),
+                        DisplayInfo(id: "2", name: "Studio Display", width: 2560, height: 1440, isMain: false)]
+        XCTAssertTrue(host.setDisplays(displays).stateChanged)
+        XCTAssertTrue(host.setIndependentPointer(true).releaseInput)
+        let switched = host.switchSurface(Surface(id: "2", revision: 2, width: 2560, height: 1440))
+        XCTAssertTrue(switched.releaseInput)
+        XCTAssertEqual(host.state.surface.id, "2")
+        XCTAssertEqual(host.state.displays, displays)
+        XCTAssertEqual(host.state.independentPointer, true)
+        XCTAssertNil(host.handle(oldClick, now: 1).input)
+        XCTAssertNotNil(host.handle(pointer(host.state), now: 2).input)
+
+        // Legacy JSON without new optional fields still decodes cleanly.
+        let legacyJSON = Data(#"{"sessionID":"s","controllerEpoch":1,"inputEpoch":1,"modeGeneration":0,"mode":"control","permissions":{"control":true,"annotate":true},"surface":{"id":"1","revision":1,"width":1920,"height":1080},"layerEpoch":1,"reason":"ok","nextSequence":0}"#.utf8)
+        let decoded = try JSONDecoder().decode(HostState.self, from: legacyJSON)
+        XCTAssertNil(decoded.displays)
+        XCTAssertNil(decoded.independentPointer)
+    }
 }

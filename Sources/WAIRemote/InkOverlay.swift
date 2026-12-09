@@ -119,16 +119,25 @@ final class InkOverlay {
             inputView.onFinish = { [weak self] in self?.onFinish?() }; input.contentView = inputView
             input.onFinish = { [weak self] in self?.onFinish?() }; inputPanel = input
             input.makeKeyAndOrderFront(nil); input.makeFirstResponder(inputView)
-            let controls = NSPanel(contentRect: NSRect(x:screen.visibleFrame.midX-180,y:screen.visibleFrame.maxY-76,width:360,height:56),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            let controls = NSPanel(contentRect: NSRect(x:screen.visibleFrame.midX-170,y:screen.visibleFrame.maxY-72,width:340,height:52),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             controls.title = "Инструменты рисования WAI Remote"
             controls.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
             controls.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]; controls.hidesOnDeactivate = false
             controls.isOpaque = false; controls.backgroundColor = .clear; controls.hasShadow = true
-            controls.contentView = NSHostingView(rootView: HStack(spacing:14) {
-                Text("Рисуете вы").font(.system(size:13,weight:.medium))
-                Button("Очистить") { [weak self] in self?.onClear?() }
-                Button("Готово · Esc") { [weak self] in self?.onFinish?() }.buttonStyle(.borderedProminent).tint(Color(red:0.23,green:0.38,blue:0.31))
-            }.padding(12).frame(width:360,height:56).background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)).preferredColorScheme(.light))
+            controls.contentView = NSHostingView(rootView: GlassGroup(spacing: 10) {
+                HStack(spacing: 10) {
+                    Text("Рисуете вы").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    Button("Очистить") { [weak self] in self?.onClear?() }
+                        .remoteSecondaryButton()
+                        .controlSize(.small)
+                    Button("Готово · Esc") { [weak self] in self?.onFinish?() }
+                        .remoteAccentButton()
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .remoteGlass(in: Capsule(), interactive: true, darkTint: true)
+            }.preferredColorScheme(.dark))
             toolbar = controls; controls.orderFrontRegardless()
         }
     }

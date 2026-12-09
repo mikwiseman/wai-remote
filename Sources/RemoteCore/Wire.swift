@@ -22,6 +22,16 @@ public struct Permissions: Codable, Equatable, Sendable {
     public var annotate: Bool
     public init(control: Bool = true, annotate: Bool = true) { self.control = control; self.annotate = annotate }
 }
+public struct DisplayInfo: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var width: Int
+    public var height: Int
+    public var isMain: Bool
+    public init(id: String, name: String, width: Int, height: Int, isMain: Bool = false) {
+        self.id = id; self.name = name; self.width = width; self.height = height; self.isMain = isMain
+    }
+}
 public struct HostState: Codable, Equatable, Sendable {
     public var sessionID: String
     public var controllerEpoch: Int
@@ -33,6 +43,8 @@ public struct HostState: Codable, Equatable, Sendable {
     public var layerEpoch: Int
     public var reason: String
     public var nextSequence: Int = 0
+    public var displays: [DisplayInfo]? = nil
+    public var independentPointer: Bool? = nil
 }
 public struct WireMessage: Codable, Sendable {
     public var v = 1
@@ -95,6 +107,7 @@ public struct SessionEffects: Sendable {
     public var inkChanged = false
     public var snapshot = false
     public var input: WireMessage?
+    public var systemAction: WireMessage?
     public var laser: InkPoint?
     public var error: String?
     /// A fixed label naming the check a rejected message failed, for diagnostics.

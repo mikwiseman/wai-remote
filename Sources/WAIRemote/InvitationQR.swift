@@ -291,19 +291,22 @@ struct InvitationScanner: View {
             HStack {
                 Text("Подключиться по QR-коду").font(.title2.weight(.semibold))
                 Spacer()
-                Button("Закрыть") { dismiss() }.accessibilityIdentifier("closeQRScanner")
+                Button("Закрыть") { dismiss() }
+                    .accessibilityIdentifier("closeQRScanner")
             }
             ZStack {
                 CameraPreview(session: camera.session)
                 if !camera.ready { Image(systemName: "qrcode.viewfinder").font(.system(size: 64, weight: .light)).foregroundStyle(.white) }
             }.frame(maxWidth: .infinity).frame(height: previewHeight).background(.black)
-                .clipShape(RoundedRectangle(cornerRadius: 16)).accessibilityHidden(true)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).accessibilityHidden(true)
             Text(camera.message).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("qrScannerStatus")
             Button { camera.stop(); importing = true } label: {
                 Label("Открыть изображение QR-кода", systemImage: "photo")
-            }.accessibilityIdentifier("openQRImage")
+            }
+            .remotePrimaryButton()
+            .accessibilityIdentifier("openQRImage")
             Text("Новое устройство подключится после разрешения владельца Mac.")
                 .font(.footnote).foregroundStyle(.secondary)
         }.padding(24).frame(maxWidth: 520)

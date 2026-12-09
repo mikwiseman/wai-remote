@@ -1,7 +1,7 @@
 import SwiftUI
 import RemoteCore
 
-/// The Mac's screen is the content. Controls float in glass at its edges and get out of the way.
+/// The Mac's screen is the content. Controls float in Liquid Glass and stay out of the way.
 struct SessionView: View {
     @ObservedObject var model: PhoneModel
     @State private var typing = false
@@ -94,7 +94,6 @@ struct SessionView: View {
         .multilineTextAlignment(.center)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44)
-        // A capsule at one line, a rounded card when large text wraps.
         .glass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .glassID("status", in: glass)
         .accessibilityElement(children: .combine)
@@ -108,12 +107,18 @@ struct SessionView: View {
     private var dock: some View {
         GlassGroup(spacing: 10) {
             line(10) {
-                modes
                 if model.mode == .draw {
+                    drawingBar
                     undo
                 } else {
                     circleButton("Клавиатура", symbol: "keyboard", id: "keyboard", enabled: model.canControl) { typing = true }
-                    more
+                    actionsMenu
+                    circleButton(model.trackpadMode ? "Режим касания" : "Режим трекпада",
+                                 symbol: model.trackpadMode ? "hand.tap" : "rectangle.and.hand.point.up.left",
+                                 id: "trackpad",
+                                 enabled: model.canControl) {
+                        model.trackpadMode.toggle()
+                    }
                 }
             }
         }
@@ -121,17 +126,16 @@ struct SessionView: View {
         .padding(landscape ? .trailing : .bottom, landscape ? 16 : 8)
     }
 
-    /// One capsule: the cursor controls the Mac, the pen opens into the drawing tools.
-    private var modes: some View {
-        let drawing = model.mode == .draw
-        return line(0) {
-            segment("Управлять", symbol: "cursorarrow", selected: model.mode == .control,
-                    enabled: live && allowed?.control == true) { model.changeMode(.control) }
-            ForEach(drawing ? [DrawingTool.pen, .marker, .arrow, .eraser] : [.pen]) { tool in
-                segment(drawing ? tool.title : "Рисовать", symbol: tool.symbol, selected: drawing && model.tool == tool,
-                        enabled: live && allowed?.annotate == true) { drawing ? model.changeTool(tool) : model.changeMode(.draw) }
+    /// Optional drawing capsule — appears only when the user chooses to annotate.
+    private var drawingBar: some View {
+        line(0) {
+            segment("Управлять", symbol: "cursorarrow", selected: false,
+                    enabled: live) { model.changeMode(.control) }
+            ForEach([DrawingTool.pen, .marker, .arrow, .eraser]) { tool in
+                segment(tool.title, symbol: tool.symbol, selected: model.tool == tool,
+                        enabled: live && allowed?.annotate == true) { model.changeTool(tool) }
             }
-            if drawing { ink }
+            ink
         }
         .padding(4)
         .glass(in: Capsule(), interactive: true)
@@ -155,7 +159,6 @@ struct SessionView: View {
     private static let inks = Array(zip(InkStore.colors, ["Коралловый", "Синий", "Жёлтый", "Зелёный"]))
     private static let widths: [(Double, String)] = [(2, "Тонкая"), (4, "Средняя"), (8, "Толстая")]
 
-    /// A menu icon: a dot in its colour, or in the text's colour when it shows a width.
     private static func dot(_ diameter: CGFloat, _ color: UIColor?) -> Image {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22)).image { _ in
             (color ?? .black).setFill(); UIBezierPath(ovalIn: CGRect(x: 11 - diameter / 2, y: 11 - diameter / 2, width: diameter, height: diameter)).fill()
@@ -163,7 +166,6 @@ struct SessionView: View {
         return Image(uiImage: image.withRenderingMode(color == nil ? .alwaysTemplate : .alwaysOriginal))
     }
 
-    /// The dot shows the colour and, by its size, the line width.
     private var ink: some View {
         Menu {
             Picker("Цвет", selection: $model.color) {
@@ -205,21 +207,50 @@ struct SessionView: View {
         .accessibilityHint("Удерживайте, чтобы повторить или очистить")
     }
 
-    private var more: some View {
+    private var actionsMenu: some View {
         Menu {
-            Button {
-                model.trackpadMode.toggle()
-            } label: {
-                Label(model.trackpadMode ? "Режим касания" : "Режим трекпада",
-                      systemImage: model.trackpadMode ? "hand.tap" : "rectangle.and.hand.point.up.left")
+            if model.canControl {
+                Button("Spotlight", systemImage: "magnifyingglass") { model.systemAction("spotlight") }
+                Button("Показать / скрыть Dock", systemImage: "dock.rectangle") { model.systemAction("dock") }
+                Button("Mission Control", systemImage: "rectangle.3.group") { model.systemAction("missionControl") }
+                Button("Правый клик", systemImage: "contextualmenu.and.cursorarrow") { model.rightClick() }
+
+                Menu("Ещё на Mac", systemImage: "macwindow") {
+                    Button("Предыдущее приложение", systemImage: "macwindow.on.rectangle") { model.systemAction("appSwitcher") }
+                    Button("Пространство влево", systemImage: "arrow.left.square") { model.systemAction("spaceLeft") }
+                    Button("Пространство вправо", systemImage: "arrow.right.square") { model.systemAction("spaceRight") }
+                    Button("Escape", systemImage: "escape") { model.key("Escape") }
+                    if model.displays.count > 1 {
+                        Divider()
+                        ForEach(Array(model.displays.enumerated()), id: \.element.id) { index, display in
+                            Button {
+                                model.switchDisplay(display.id)
+                            } label: {
+                                Label(display.name.isEmpty ? "Монитор \(index + 1)" : display.name,
+                                      systemImage: model.currentDisplayID == display.id ? "checkmark" : "display")
+                            }
+                        }
+                    }
+                    if model.canSwitchPointerMode {
+                        Divider()
+                        Button {
+                            model.setHostIndependentPointer(!model.hostIndependentPointer)
+                        } label: {
+                            Label(model.hostIndependentPointer ? "Выключить независимую мышь" : "Независимая мышь",
+                                  systemImage: model.hostIndependentPointer ? "checkmark.circle.fill" : "cursorarrow.motionlines")
+                        }
+                    }
+                }
             }
-            Divider()
-            Button("Правый клик", systemImage: "contextualmenu.and.cursorarrow") { model.rightClick() }
-            Button("Escape", systemImage: "escape") { model.key("Escape") }
+
+            if allowed?.annotate == true {
+                Divider()
+                Button("Рисовать", systemImage: "pencil.tip") { model.changeMode(.draw) }
+            }
         } label: {
-            circle(model.trackpadMode ? "rectangle.and.hand.point.up.left" : "ellipsis", id: "more", enabled: model.canControl)
+            circle("command", id: "more", enabled: live)
         }
-        .disabled(!model.canControl).tint(.primary)
+        .disabled(!live).tint(.primary)
         .accessibilityLabel("Ещё")
     }
 

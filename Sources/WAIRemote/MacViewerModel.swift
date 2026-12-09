@@ -33,6 +33,8 @@ class MacViewerModel: ObservableObject {
     @Published var connecting = false
     @Published var connected = false
     @Published var connectionInterrupted = false
+    @Published private(set) var connectionBusy = false
+    @Published private(set) var canSwitchConnection = false
     @Published var receivedFrame = false
     @Published var pasteFailure: String?
     @Published var track: RTCVideoTrack? {
@@ -62,6 +64,12 @@ class MacViewerModel: ObservableObject {
     private var interruptionTimer: Timer?
     private var retryDelay: TimeInterval = 1
     private var recoveryInvitation: String?
+    private var busyInvite: RemoteInvite?
+    private var busySessionID: String?
+    private var userInitiatedConnect = false
+    #if DEBUG
+    var onConnectForTesting: (([String: Any]) -> Void)?
+    #endif
     private var heartbeatAcknowledged = false
     private var lastReply = ProcessInfo.processInfo.systemUptime
     private var activity: NSObjectProtocol?
@@ -82,6 +90,10 @@ class MacViewerModel: ObservableObject {
     var mode: RemoteMode { session.mode }
     var canControl: Bool { connected && receivedFrame && !connectionInterrupted && !session.invalidated && mode == .control && session.state?.permissions.control == true }
     var canDraw: Bool { connected && receivedFrame && !connectionInterrupted && !session.invalidated && mode == .draw && session.state?.permissions.annotate == true }
+    var displays: [DisplayInfo] { session.state?.displays ?? [] }
+    var currentDisplayID: String? { session.state?.surface.id }
+    var hostIndependentPointer: Bool { session.state?.independentPointer ?? false }
+    var canSwitchPointerMode: Bool { canControl && session.state?.surface.id.hasPrefix("window:") != true }
     var visibleStrokes: [InkStroke] { strokes.filter { previews[$0.id] == nil && !hiddenIDs.contains($0.id) } + previews.values.sorted { $0.id < $1.id } }
 
     @Published var computerName = "Другой Mac"
@@ -104,6 +116,7 @@ class MacViewerModel: ObservableObject {
     deinit { workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver) }
 
     private func suspendForSleep() {
+        guard !connectionBusy else { return }
         guard connected || connecting else { return }
         // Only an established session may resume. A pairing request must not
         // reappear without a fresh user action, and input is never replayed.
@@ -116,7 +129,7 @@ class MacViewerModel: ObservableObject {
         guard let saved = resumeInvitation else { return }
         resumeInvitation = nil
         invitation = saved
-        connect()
+        connect(replacingSessionID: nil, userInitiated: false)
     }
     func forget(_ id: String) { computers.removeAll { $0.id == id }; saveComputers() }
     func rename(_ id: String, name: String) {
@@ -141,7 +154,8 @@ class MacViewerModel: ObservableObject {
         invitationDraft = invite.invitationURL.absoluteString
         // Opening a link prepares the invitation; the visible Connect button starts the session.
     }
-    func connect() {
+    func connect() { connect(replacingSessionID: nil, userInitiated: true) }
+    private func connect(replacingSessionID: String?, userInitiated: Bool) {
         guard !connecting, !connected, let identity else { return }
         do {
             let invite = try RemoteInvite(invitation)
@@ -149,11 +163,18 @@ class MacViewerModel: ObservableObject {
             disconnect(message: "", cancelRecovery: false)
             invitationDraft = ""
             currentInvite = invite
+            userInitiatedConnect = userInitiated
             computerName = computers.first(where: { $0.id == invite.hostID })?.name ?? "Другой Mac"
             connecting = true; status = "Подключаемся…"; detail = "На другом Mac должны быть включены интернет и доступ к экрану."
+            #if DEBUG
+            if let onConnectForTesting {
+                onConnectForTesting(try offerBody(invite, sdp: "test SDP", replacingSessionID: replacingSessionID))
+                return
+            }
+            #endif
             let token = attempt
             let signal = ViewerSignaling(identity: identity, invite: invite); signaling = signal
-            signal.onReady = { [weak self] configuration in guard let self, self.attempt == token, !self.offerStarted else { return }; self.offerStarted = true; self.createOffer(invite, token: token, ice: configuration) }
+            signal.onReady = { [weak self] configuration in guard let self, self.attempt == token, !self.offerStarted else { return }; self.offerStarted = true; self.createOffer(invite, token: token, ice: configuration, replacingSessionID: replacingSessionID) }
             signal.onMessage = { [weak self] message in guard let self, self.attempt == token else { return }; self.receiveSignal(message) }
             signal.onFailure = { [weak self] in
                 guard let self, self.attempt == token else { return }
@@ -165,8 +186,34 @@ class MacViewerModel: ObservableObject {
             signal.connect()
         } catch { status = "Нужно приглашение с Mac"; detail = "Скопируйте ссылку целиком из WAI Remote. Для первого подключения нужна новая ссылка." }
     }
-    private func createOffer(_ invite: RemoteInvite, token: UUID, ice: ICEConfiguration) {
-        guard let identity else { return }
+    func switchConnection() {
+        guard connectionBusy, canSwitchConnection, let invite = busyInvite, let sessionID = busySessionID else { return }
+        disconnect(message: "")
+        invitation = invite.savedURL.absoluteString
+        connect(replacingSessionID: sessionID, userInitiated: false)
+    }
+    func retryConnection() {
+        guard connectionBusy, let invite = busyInvite else { return }
+        disconnect(message: "")
+        invitation = invite.invitationURL.absoluteString
+        connect(replacingSessionID: nil, userInitiated: true)
+    }
+    private func offerBody(_ invite: RemoteInvite, sdp: String, replacingSessionID: String?) throws -> [String: String] {
+        guard let identity else { throw RemoteInvite.Invalid.invitation }
+        var random = Data(count: 32)
+        guard random.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }) == errSecSuccess else { throw RemoteInvite.Invalid.invitation }
+        self.nonce = random.base64URL
+        var object: [String: Any] = ["hostID": invite.hostID, "peerID": identity.id, "publicKey": identity.publicKey,
+            "nonce": self.nonce, "expiresAt": (Date().timeIntervalSince1970 + 100) * 1000,
+            "name": String((Host.current().localizedName ?? "Mac").prefix(40)), "sdp": sdp, "localPointer": true, "lateInput": true]
+        if let replacingSessionID { object["replaceSessionID"] = replacingSessionID }
+        let payload = try JSONSerialization.data(withJSONObject: object)
+        var body = ["payload": payload.base64URL, "signature": try identity.sign(payload, domain: "wai-remote/offer/v1")]
+        if let secret = invite.secret { body["proof"] = DeviceIdentity.pairingProof(secret: secret, payload: payload) }
+        return body
+    }
+    private func createOffer(_ invite: RemoteInvite, token: UUID, ice: ICEConfiguration, replacingSessionID: String?) {
+        guard identity != nil else { return }
         let peer = ViewerTransport(ice: ice); transport = peer
         peer.onVideo = { [weak self] track in guard let self, self.attempt == token else { return }; self.track = track }
         peer.onMessage = { [weak self] data in guard let self, self.attempt == token else { return }; self.receive(data) }
@@ -190,14 +237,7 @@ class MacViewerModel: ObservableObject {
             guard let self, self.attempt == token else { return }
             do {
                 let sdp = try result.get()
-                var random = Data(count: 32)
-                guard random.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }) == errSecSuccess else { throw RemoteInvite.Invalid.invitation }
-                self.nonce = random.base64URL
-                let payload = try JSONSerialization.data(withJSONObject: ["hostID": invite.hostID, "peerID": identity.id, "publicKey": identity.publicKey,
-                    "nonce": self.nonce, "expiresAt": (Date().timeIntervalSince1970 + 100) * 1000,
-                    "name": String((Host.current().localizedName ?? "Mac").prefix(40)), "sdp": sdp, "localPointer": true, "lateInput": true])
-                var body = ["payload": payload.base64URL, "signature": try identity.sign(payload, domain: "wai-remote/offer/v1")]
-                if let secret = invite.secret { body["proof"] = DeviceIdentity.pairingProof(secret: secret, payload: payload) }
+                let body = try self.offerBody(invite, sdp: sdp, replacingSessionID: replacingSessionID)
                 self.signaling?.send(["type": "offer", "body": body])
                 self.status = invite.secret == nil ? "Подключаемся к Mac…" : "Подтвердите на другом Mac"; self.detail = "При первом подключении владелец Mac разрешает просмотр или управление."
             } catch { self.recover(message: "Ищем сетевой маршрут…", cause: "negotiation") }
@@ -226,20 +266,47 @@ class MacViewerModel: ObservableObject {
                !computers.contains(where: { $0.id == invite.hostID }) { computerName = String(name.prefix(60)) }
         } else if message["type"] as? String == "unavailable" { recover(message: "Ожидаем Mac…", cause: "host-unavailable") }
         else if message["type"] as? String == "reject" {
-            let reason = (message["body"] as? [String: Any])?["reason"] as? String
+            let body = message["body"] as? [String: Any] ?? [:]
+            let reason = body["reason"] as? String
             if reason == "network" { recover(message: "Восстанавливаем соединение…", cause: "host-network"); return }
             if reason == "busy" {
-                disconnect(message: "Mac занят")
-                detail = "Отключитесь на другом устройстве и подключитесь снова."
+                var sessionID: String?
+                if body["payload"] != nil || body["signature"] != nil {
+                    guard message["from"] as? String == invite.hostID,
+                          let encoded = body["payload"] as? String, let data = Data(base64URL: encoded), data.count <= 2048,
+                          let signature = body["signature"] as? String,
+                          DeviceIdentity.verify(signature, data: data, domain: "wai-remote/busy/v1", publicKey: invite.publicKey),
+                          let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                          payload["hostID"] as? String == invite.hostID, payload["peerID"] as? String == identity?.id,
+                          payload["nonce"] as? String == nonce else {
+                        disconnect(message: "Подлинность Mac не подтверждена. Откройте новое приглашение."); return
+                    }
+                    if let offered = payload["sessionID"] as? String, !offered.isEmpty, offered.utf8.count <= 128 { sessionID = offered }
+                }
+                if userInitiatedConnect, let sessionID {
+                    // Explicit user click on a saved Mac seamlessly hands off from another trusted device.
+                    disconnect(message: "")
+                    invitation = invite.savedURL.absoluteString
+                    connect(replacingSessionID: sessionID, userInitiated: false)
+                    return
+                }
+                showBusy(invite: invite, sessionID: sessionID)
             } else if reason == "session-replaced" {
                 disconnect(message: "Управление перенесено на другое устройство")
-                detail = "Чтобы вернуться, отключитесь на другом устройстве и подключитесь снова."
+                detail = "Нажмите «Подключиться снова», чтобы вернуть управление сюда."
             } else {
                 disconnect(message: reason == "new-invite-required" ? "Откройте доступ к экрану Mac и создайте новое приглашение." : "Подключение отклонено на Mac.")
             }
         }
     }
+    private func showBusy(invite: RemoteInvite, sessionID: String?) {
+        disconnect(message: "Mac подключён к другому устройству")
+        busyInvite = invite; busySessionID = sessionID
+        connectionBusy = true; canSwitchConnection = sessionID != nil; connecting = true
+        detail = sessionID == nil ? "Отключитесь на другом устройстве и повторите подключение." : "Подключение на другом устройстве завершится."
+    }
     func recover(message: String, cause: String) {
+        guard !connectionBusy else { return }
         PerformanceLog.record("viewer-recover", ["cause": cause, "connected": connected])
         let target = currentInvite.flatMap { invite in
             invite.secret == nil || connected || answerAccepted ? invite.savedURL.absoluteString : nil
@@ -253,7 +320,7 @@ class MacViewerModel: ObservableObject {
         detail = "Соединение восстановится автоматически. Можно отменить ожидание."
         retryTimer = Timer.connectionTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             guard let self, self.recoveryInvitation == target else { return }
-            self.retryTimer = nil; self.connecting = false; self.invitation = target; self.connect()
+            self.retryTimer = nil; self.connecting = false; self.invitation = target; self.connect(replacingSessionID: nil, userInitiated: false)
         }
     }
     func disconnect(message: String = "Вы отключились", cancelRecovery: Bool = true) {
@@ -267,6 +334,7 @@ class MacViewerModel: ObservableObject {
         signaling?.close(); signaling = nil; transport?.close(); transport = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         connecting = false; connected = false; connectionInterrupted = false; receivedFrame = false; track = nil; session = ViewerSession()
+        busyInvite = nil; busySessionID = nil; connectionBusy = false; canSwitchConnection = false; userInitiatedConnect = false
         strokes = []; previews = [:]; snapshot = nil; hiddenIDs = []; erasedIDs = []; activeStroke = nil; selectedID = nil
         answerAccepted = false; offerStarted = false; gestureRevision += 1; heldKeys = []; heldButtons = []
         viewportZoom = 1; resetZoomRevision += 1; quality = nil
@@ -383,6 +451,12 @@ class MacViewerModel: ObservableObject {
            action == "down" { heldButtons.insert(button) }
     }
     func resetZoom() { viewportZoom = 1; resetZoomRevision += 1 }
+    func systemAction(_ action: String, target: String? = nil) {
+        guard canControl else { return }
+        _ = send("systemAction") { $0.action = action; $0.key = target }
+    }
+    func switchDisplay(_ id: String) { systemAction("display", target: id) }
+    func setHostIndependentPointer(_ enabled: Bool) { systemAction("pointerMode", target: enabled ? "independent" : "system") }
     func rightClick() { pointer("down", at: lastCursor, button: 2); pointer("up", at: lastCursor, button: 2) }
     func keyEvent(_ key: String, action: String, modifiers: [String] = []) {
         guard action == "up" ? heldKeys.remove(key) != nil : canControl else { return }
@@ -466,4 +540,10 @@ class MacViewerModel: ObservableObject {
         if let id = activeStroke { if notify { _ = send("strokeCancel") { $0.strokeID = id } }; previews.removeValue(forKey: id); activeStroke = nil }
         hiddenIDs.subtract(erasedIDs); erasedIDs = []; gestureRevision += 1
     }
+    #if DEBUG
+    func prepareConnectionForTesting(invitation: String, nonce: String, userInitiated: Bool = true) throws {
+        currentInvite = try RemoteInvite(invitation); self.invitation = invitation; self.nonce = nonce
+        userInitiatedConnect = userInitiated; connecting = true
+    }
+    #endif
 }
