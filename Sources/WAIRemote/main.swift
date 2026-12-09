@@ -140,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     @objc func connectSavedFromMenu(_ sender: NSMenuItem) {
         guard let invitation = sender.representedObject as? String, let viewer else { return }
-        if viewer.connected || viewer.connecting { viewer.disconnect(message: "") }
+        if viewer.connected || viewer.connecting || viewer.connectionBusy { viewer.disconnect(message: "") }
         viewer.invitation = invitation
         connect()
     }
@@ -174,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func windowDidResignKey(_ notification: Notification) { if notification.object as? NSWindow === viewerWindow { viewer.liftHeldInput() } }
     @objc func releaseKeyboard() { viewer?.releaseInput(); viewerWindow?.makeFirstResponder(nil) }
     @objc func showWindow() {
-        if let viewer, viewer.connected || viewer.connecting, let viewerWindow {
+        if let viewer, viewer.connected || viewer.connecting || viewer.connectionBusy, let viewerWindow {
             if viewerWindow.isMiniaturized { viewerWindow.deminiaturize(nil) }
             viewerWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let url = urls.first else { return }
         if let viewer {
             viewer.open(url)
-            if viewer.connected || viewer.connecting { showWindow() } else { showHome() }
+            if viewer.connected || viewer.connecting || viewer.connectionBusy { showWindow() } else { showHome() }
         } else { pendingURL = url }
     }
     func applicationWillTerminate(_ notification: Notification) {

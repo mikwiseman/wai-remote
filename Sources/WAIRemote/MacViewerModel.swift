@@ -67,6 +67,7 @@ class MacViewerModel: ObservableObject {
     private var busyInvite: RemoteInvite?
     private var busySessionID: String?
     private var userInitiatedConnect = false
+    private var suppressAutoTakeover = false
     #if DEBUG
     var onConnectForTesting: (([String: Any]) -> Void)?
     #endif
@@ -129,7 +130,9 @@ class MacViewerModel: ObservableObject {
         guard let saved = resumeInvitation else { return }
         resumeInvitation = nil
         invitation = saved
-        connect(replacingSessionID: nil, userInitiated: false)
+        suppressAutoTakeover = true
+        defer { suppressAutoTakeover = false }
+        connect()
     }
     func forget(_ id: String) { computers.removeAll { $0.id == id }; saveComputers() }
     func rename(_ id: String, name: String) {
@@ -154,7 +157,11 @@ class MacViewerModel: ObservableObject {
         invitationDraft = invite.invitationURL.absoluteString
         // Opening a link prepares the invitation; the visible Connect button starts the session.
     }
-    func connect() { connect(replacingSessionID: nil, userInitiated: true) }
+    func connect() {
+        let userInitiated = !suppressAutoTakeover
+        suppressAutoTakeover = false
+        connect(replacingSessionID: nil, userInitiated: userInitiated)
+    }
     private func connect(replacingSessionID: String?, userInitiated: Bool) {
         guard !connecting, !connected, let identity else { return }
         do {
@@ -300,9 +307,9 @@ class MacViewerModel: ObservableObject {
         }
     }
     private func showBusy(invite: RemoteInvite, sessionID: String?) {
-        disconnect(message: "Mac подключён к другому устройству")
+        disconnect(message: "Mac занят")
         busyInvite = invite; busySessionID = sessionID
-        connectionBusy = true; canSwitchConnection = sessionID != nil; connecting = true
+        connectionBusy = true; canSwitchConnection = sessionID != nil
         detail = sessionID == nil ? "Отключитесь на другом устройстве и повторите подключение." : "Подключение на другом устройстве завершится."
     }
     func recover(message: String, cause: String) {
@@ -320,7 +327,10 @@ class MacViewerModel: ObservableObject {
         detail = "Соединение восстановится автоматически. Можно отменить ожидание."
         retryTimer = Timer.connectionTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             guard let self, self.recoveryInvitation == target else { return }
-            self.retryTimer = nil; self.connecting = false; self.invitation = target; self.connect(replacingSessionID: nil, userInitiated: false)
+            self.retryTimer = nil; self.connecting = false; self.invitation = target
+            self.suppressAutoTakeover = true
+            defer { self.suppressAutoTakeover = false }
+            self.connect()
         }
     }
     func disconnect(message: String = "Вы отключились", cancelRecovery: Bool = true) {

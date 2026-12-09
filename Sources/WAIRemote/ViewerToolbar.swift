@@ -40,7 +40,7 @@ final class ViewerToolbar: NSObject, NSToolbarDelegate, NSMenuDelegate {
         if model.connected {
             items.append(Self.actions)
         }
-        if model.connected || model.connecting {
+        if model.connected || model.connecting || model.connectionBusy {
             items.append(Self.disconnect)
         }
         if toolbar.itemIdentifiers != items { toolbar.itemIdentifiers = items }
