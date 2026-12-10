@@ -111,4 +111,25 @@ final class PeerAuthorizationTests: XCTestCase {
             XCTAssertNil(host.connectedName)
         }
     }
+
+    func testOfferWithModerateForwardClockSkewIsAcceptedAndExcessiveSkewRejected() throws {
+        let identity = DeviceIdentity()
+        let peer = TrustedPeer(id: identity.id, publicKey: identity.publicKey, name: "Trusted", permissions: .init(), labOnly: false)
+        try withHost(peers: [peer]) { host, _ in
+            let skewed = Offer(hostID: host.identity.id, peerID: identity.id, publicKey: identity.publicKey,
+                               nonce: Data(repeating: 9, count: 32).base64URL,
+                               expiresAt: Date().addingTimeInterval(180).timeIntervalSince1970 * 1_000,
+                               name: "Clock skewed Mac", sdp: "invalid test SDP")
+            host.receiveSignal(try signal(skewed, identity: identity))
+            XCTAssertEqual(host.connectedName, "Clock skewed Mac")
+        }
+        try withHost(peers: [peer]) { host, _ in
+            let tooFar = Offer(hostID: host.identity.id, peerID: identity.id, publicKey: identity.publicKey,
+                               nonce: Data(repeating: 10, count: 32).base64URL,
+                               expiresAt: Date().addingTimeInterval(600).timeIntervalSince1970 * 1_000,
+                               name: "Far future Mac", sdp: "invalid test SDP")
+            host.receiveSignal(try signal(tooFar, identity: identity))
+            XCTAssertNil(host.connectedName)
+        }
+    }
 }

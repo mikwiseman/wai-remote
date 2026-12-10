@@ -585,4 +585,79 @@ final class RemoteScreenTests: XCTestCase {
         XCTAssertFalse(model.connecting)
         XCTAssertFalse(model.canSwitchConnection)
     }
+
+    func testNewInviteRequiredSetsExplicitFlagAndClearsOnReconnect() throws {
+        let host = DeviceIdentity()
+        let model = MacViewerModel(identity: DeviceIdentity())
+        var offers = 0
+        model.onConnectForTesting = { _ in offers += 1 }
+        let saved = "http://127.0.0.1:1/#host=\(host.id)&key=\(host.publicKey)"
+        try model.prepareConnectionForTesting(invitation: saved, nonce: "offer-1", userInitiated: true)
+
+        model.receiveSignal(["type": "reject", "from": host.id, "body": ["reason": "new-invite-required"]])
+        XCTAssertTrue(model.needsNewInvitation)
+        XCTAssertFalse(model.connecting)
+        XCTAssertEqual(model.status, "Нужно подтвердить доступ на Mac")
+        XCTAssertFalse(model.detail.isEmpty)
+
+        let fresh = "\(saved)&secret=\(Data(repeating: 9, count: 32).base64URL)"
+        model.connect(to: fresh)
+        XCTAssertFalse(model.needsNewInvitation)
+        XCTAssertTrue(model.connecting)
+        XCTAssertEqual(offers, 1)
+        model.disconnect()
+    }
+
+    func testPreConnectUnavailableRecoveryPreservesUserInitiatedTakeover() throws {
+        let host = DeviceIdentity()
+        let viewerIdentity = DeviceIdentity()
+        let model = MacViewerModel(identity: viewerIdentity)
+        var offers: [[String: Any]] = []
+        let retried = expectation(description: "Pre-connect unavailable retry sent")
+        model.onConnectForTesting = { body in
+            offers.append(body)
+            if offers.count == 1 { retried.fulfill() }
+        }
+        let saved = "http://127.0.0.1:1/#host=\(host.id)&key=\(host.publicKey)"
+        try model.prepareConnectionForTesting(invitation: saved, nonce: "offer-initial", userInitiated: true)
+
+        // Host briefly unavailable before ever connecting: retry keeps user intent.
+        model.receiveSignal(["type": "unavailable"])
+        wait(for: [retried], timeout: 2.5)
+        XCTAssertEqual(offers.count, 1)
+
+        let retryPayload = try XCTUnwrap(Data(base64URL: try XCTUnwrap(offers[0]["payload"] as? String)))
+        let retryObj = try XCTUnwrap(JSONSerialization.jsonObject(with: retryPayload) as? [String: Any])
+        let retryNonce = try XCTUnwrap(retryObj["nonce"] as? String)
+        let busyData = try JSONSerialization.data(withJSONObject: [
+            "hostID": host.id, "peerID": viewerIdentity.id, "nonce": retryNonce, "sessionID": "session-Z"
+        ])
+        model.receiveSignal(["type": "reject", "from": host.id, "body": [
+            "reason": "busy", "payload": busyData.base64URL,
+            "signature": try host.sign(busyData, domain: "wai-remote/busy/v1")
+        ]])
+        XCTAssertEqual(offers.count, 2, "User-initiated click recovering from brief unavailability still takes over seamlessly.")
+        let takeoverPayload = try XCTUnwrap(Data(base64URL: try XCTUnwrap(offers[1]["payload"] as? String)))
+        let takeoverObj = try XCTUnwrap(JSONSerialization.jsonObject(with: takeoverPayload) as? [String: Any])
+        XCTAssertEqual(takeoverObj["replaceSessionID"] as? String, "session-Z")
+        model.disconnect()
+    }
+
+    func testConnectToTargetCancelsExistingWaitingAttempt() throws {
+        let hostA = DeviceIdentity(), hostB = DeviceIdentity()
+        let model = MacViewerModel(identity: DeviceIdentity())
+        var targetHostIDs: [String] = []
+        model.onConnectForTesting = { body in
+            if let encoded = body["payload"] as? String, let data = Data(base64URL: encoded),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let id = obj["hostID"] as? String {
+                targetHostIDs.append(id)
+            }
+        }
+        model.connect(to: "http://127.0.0.1:1/#host=\(hostA.id)&key=\(hostA.publicKey)")
+        XCTAssertTrue(model.connecting)
+        model.connect(to: "http://127.0.0.1:1/#host=\(hostB.id)&key=\(hostB.publicKey)")
+        XCTAssertEqual(targetHostIDs, [hostA.id, hostB.id])
+        model.disconnect()
+    }
 }

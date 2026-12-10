@@ -301,13 +301,14 @@ function fail(error: unknown) {
 function recover(text: string) {
   const target = recoveryURL;
   if (!target) { fail(new Error(text + ' Попробуйте подключиться снова.')); return; }
+  const keepUserIntent = !live && userInitiatedConnect;
   cleanup(false); status(text); el<HTMLButtonElement>('connect').disabled = true;
   el('cancelRetry').classList.remove('hidden');
   const delay = retryDelay; retryDelay = Math.min(15000, retryDelay * 2);
   retryTimer = window.setTimeout(() => {
     retryTimer = undefined;
     el<HTMLTextAreaElement>('invite').value = target;
-    void connect({ retrying: true, userInitiated: false });
+    void connect({ retrying: true, userInitiated: keepUserIntent });
   }, delay);
 }
 
@@ -315,6 +316,7 @@ function cleanup(cancelRecovery = true) {
   clearTimeout(retryTimer); retryTimer = undefined;
   clearTimeout(interruptionTimer); interruptionTimer = undefined;
   if (cancelRecovery) { recoveryURL = undefined; retryDelay = 1000; }
+  if (cancelRecovery && ws?.readyState === WebSocket.OPEN) { signal('close'); }
   busyTakeoverURL = undefined; busySessionID = undefined; userInitiatedConnect = false;
   el('switchHere').classList.add('hidden');
   hasHeartbeatAck = false; el('cancelRetry').classList.add('hidden');
@@ -366,7 +368,7 @@ async function connect(opts: { retrying?: boolean; userInitiated?: boolean; repl
     const name = el<HTMLInputElement>('deviceName').value.trim() || 'Моё устройство';
     localStorage.setItem('wai-device-name', name);
     const socket = new WebSocket(new URL('signal', location.href).href.replace(/^http/, 'ws')); ws = socket;
-    connectTimeout = window.setTimeout(() => { if (token === connectionToken) recover('Ожидаем Mac…'); }, 110000);
+    connectTimeout = window.setTimeout(() => { if (token === connectionToken) recover('Ожидаем Mac…'); }, pairSecret ? 110000 : 30000);
     socket.onmessage = async event => {
       if (token !== connectionToken) return;
       try {

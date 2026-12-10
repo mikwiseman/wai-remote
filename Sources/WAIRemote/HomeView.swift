@@ -21,6 +21,7 @@ struct HomeView: View {
     private func connectInvitation() {
         let trimmed = viewer.invitationDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if viewer.connected || viewer.connecting || viewer.connectionBusy { viewer.disconnect(message: "") }
         viewer.invitation = trimmed
         addingComputer = false
         connect()
@@ -30,7 +31,7 @@ struct HomeView: View {
         guard let raw = NSPasteboard.general.string(forType: .string)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
         viewer.invitationDraft = raw
-        if (try? RemoteInvite(raw)) != nil, !viewer.connecting {
+        if (try? RemoteInvite(raw)) != nil {
             connectInvitation()
         }
     }
@@ -179,8 +180,11 @@ struct HomeView: View {
                         }
                         SavedComputerRow(
                             computer: computer,
-                            disabled: viewer.connecting,
+                            disabled: false,
                             onConnect: {
+                                if viewer.connected || viewer.connecting || viewer.connectionBusy {
+                                    viewer.disconnect(message: "")
+                                }
                                 viewer.invitation = computer.invitation
                                 connect()
                             },
@@ -248,7 +252,6 @@ struct HomeView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(viewer.connecting)
                 .help("Вставить из буфера обмена")
                 .accessibilityLabel("Вставить ссылку из буфера обмена")
             }
@@ -260,7 +263,6 @@ struct HomeView: View {
                     .font(.system(size: 14, weight: .semibold))
             }
             .remoteIconBlock()
-            .disabled(viewer.connecting)
             .help("Сканировать QR-код")
             .accessibilityLabel("Подключиться по QR-коду")
             .accessibilityIdentifier("scanInvitationQR")
@@ -269,7 +271,7 @@ struct HomeView: View {
                 LabelText("Подключиться")
             }
             .remotePrimaryButton()
-            .disabled(viewer.invitationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewer.connecting)
+            .disabled(viewer.invitationDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .contentBlock(padding: 12)
     }

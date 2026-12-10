@@ -242,4 +242,59 @@ final class SessionHandoffTests: XCTestCase {
             XCTAssertEqual(host.peers.map(\.id), [a.id])
         }
     }
+
+    func testSameTrustedDeviceReplacesItsOwnActiveSessionWithoutBusyBounce() throws {
+        let a = DeviceIdentity()
+        try withHost(peers: [peer(a, control: false)]) { host, signals, _ in
+            host.controlAllowed = false
+            host.receiveSignal(try request(host, from: a))
+            XCTAssertEqual(host.connectedName, a.id)
+            let countBefore = signals.messages.count
+            // Even without Accessibility or replaceSessionID, the exact same trusted device
+            // must not be blocked by its own lingering transport when reconnecting.
+            host.receiveSignal(try request(host, from: a))
+            XCTAssertEqual(host.connectedName, a.id)
+            XCTAssertEqual(signals.messages.count, countBefore,
+                           "Same-device reconnect must replace cleanly without replying busy or session-replaced.")
+        }
+    }
+
+    func testViewerCloseSignalImmediatelyFreesHostSlotAndPendingRequest() throws {
+        let a = DeviceIdentity(), b = DeviceIdentity(), newcomer = DeviceIdentity()
+        try withHost(peers: [peer(a), peer(b)]) { host, signals, _ in
+            host.receiveSignal(try request(host, from: a))
+            XCTAssertEqual(host.connectedName, a.id)
+            // Unrelated device cannot close A's session.
+            host.receiveSignal(["type": "close", "from": b.id])
+            XCTAssertEqual(host.connectedName, a.id)
+            // Active viewer's authenticated close signal frees the slot immediately.
+            host.receiveSignal(["type": "close", "from": a.id])
+            XCTAssertNil(host.connectedName)
+            let count = signals.messages.count
+            host.receiveSignal(try request(host, from: b))
+            XCTAssertEqual(host.connectedName, b.id)
+            XCTAssertEqual(signals.messages.count, count)
+
+            host.receiveSignal(["type": "close", "from": b.id])
+            XCTAssertNil(host.connectedName)
+            host.newInvite()
+            let secret = try XCTUnwrap(try RemoteInvite(host.invite).secret)
+            host.receiveSignal(try request(host, from: newcomer, secret: secret))
+            XCTAssertEqual(host.pending?.id, newcomer.id)
+            host.receiveSignal(["type": "close", "from": newcomer.id])
+            XCTAssertNil(host.pending)
+        }
+    }
+
+    func testSameTrustedDeviceCannotInterruptLocalDrawing() throws {
+        let a = DeviceIdentity()
+        try withHost(peers: [peer(a)]) { host, signals, _ in
+            host.receiveSignal(try request(host, from: a))
+            host.localDrawing = true
+            let offer = try request(host, from: a)
+            host.receiveSignal(offer)
+            XCTAssertTrue(host.localDrawing)
+            XCTAssertNil(try busy(signals, host: host, request: offer)["sessionID"])
+        }
+    }
 }

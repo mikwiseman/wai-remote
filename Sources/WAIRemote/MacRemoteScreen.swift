@@ -444,6 +444,9 @@ final class RemoteScreenView: NSView, NSTextInputClient {
 
 struct ViewerWindowView: View {
     @ObservedObject var model: MacViewerModel
+    @State private var inlineInvite = ""
+    @State private var showingInviteField = false
+    @FocusState private var inlineInviteFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -490,7 +493,7 @@ struct ViewerWindowView: View {
                 HStack(spacing: 10) {
                     if active {
                         WorkingDots(dotSize: 6)
-                    } else if model.connectionBusy {
+                    } else if model.connectionBusy || model.needsNewInvitation {
                         NeedsSign(size: 18)
                     } else {
                         LiveSign(color: Bauspiel.Palette.grey, size: 8)
@@ -523,6 +526,37 @@ struct ViewerWindowView: View {
                         .remotePrimaryButton()
                     }
                     .padding(.top, 24)
+                } else if model.needsNewInvitation {
+                    VStack(spacing: 12) {
+                        if showingInviteField {
+                            HStack(spacing: 8) {
+                                FieldBlock(focused: inlineInviteFocused) {
+                                    TextField("Вставьте новую ссылку приглашения", text: $inlineInvite)
+                                        .textFieldStyle(.plain)
+                                        .bauspiel(Bauspiel.Typography.body)
+                                        .focused($inlineInviteFocused)
+                                        .onSubmit(submitInlineInvite)
+                                }
+                                Button(action: submitInlineInvite) {
+                                    LabelText("Подключиться")
+                                }
+                                .remotePrimaryButton()
+                                .disabled(inlineInvite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                            .frame(maxWidth: 400)
+                        }
+                        HStack(spacing: 14) {
+                            Button { model.connect() } label: {
+                                LabelText("Повторить")
+                            }
+                            .remoteQuietButton()
+                            Button(action: pasteFreshInvitation) {
+                                LabelText("Вставить приглашение")
+                            }
+                            .remotePrimaryButton()
+                        }
+                    }
+                    .padding(.top, 24)
                 } else if !active {
                     Button { model.connect() } label: {
                         LabelText("Подключиться снова")
@@ -531,10 +565,36 @@ struct ViewerWindowView: View {
                     .padding(.top, 24)
                 }
             }
-            .frame(maxWidth: 420)
+            .frame(maxWidth: 440)
             .padding(32)
         }
         .preferredColorScheme(.dark)
+        .onChange(of: model.needsNewInvitation) { _, needed in
+            if !needed {
+                showingInviteField = false
+                inlineInvite = ""
+            }
+        }
+    }
+
+    private func submitInlineInvite() {
+        let trimmed = inlineInvite.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        showingInviteField = false
+        inlineInvite = ""
+        model.connect(to: trimmed)
+    }
+
+    private func pasteFreshInvitation() {
+        if let raw = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let parsed = try? RemoteInvite(raw), parsed.secret != nil {
+            showingInviteField = false
+            inlineInvite = ""
+            model.connect(to: raw)
+            return
+        }
+        showingInviteField = true
+        inlineInviteFocused = true
     }
 }
 

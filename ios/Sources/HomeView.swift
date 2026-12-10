@@ -86,7 +86,10 @@ struct HomeView: View {
                     if index > 0 {
                         BlockDivider(inset: 68)
                     }
-                    Button { model.invitation = computer.invitation; model.connect() } label: {
+                    Button {
+                        if model.connected || model.connecting || model.connectionBusy { model.disconnect(message: "") }
+                        model.invitation = computer.invitation; model.connect()
+                    } label: {
                         ComputerRow(name: computer.name)
                     }
                     .buttonStyle(RowPress())
@@ -131,6 +134,7 @@ struct HomeView: View {
 
                 PasteButton(payloadType: String.self) { values in
                     guard let first = values.first else { return }
+                    if model.connected || model.connecting || model.connectionBusy { model.disconnect(message: "") }
                     model.invitation = first.trimmingCharacters(in: .whitespacesAndNewlines); model.connect()
                 }
                 .labelStyle(.iconOnly)

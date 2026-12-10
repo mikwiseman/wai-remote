@@ -90,17 +90,32 @@ func (h *hub) serve(w http.ResponseWriter, r *http.Request) {
 	current := &client{hello: hello, conn: c}
 	h.mu.Lock()
 	registered := false
+	var superseded *client
 	hostUnavailable := hello.Role == "viewer" && h.relay != nil && h.hosts[hello.HostID] == nil
 	if hello.Role == "host" {
-		if h.hosts[hello.HostID] == nil && len(h.hosts) < 100 {
+		if existing := h.hosts[hello.HostID]; existing != nil {
+			superseded = existing
+			h.hosts[hello.HostID] = current
+			registered = true
+		} else if len(h.hosts) < 100 {
 			h.hosts[hello.HostID] = current
 			registered = true
 		}
-	} else if !hostUnavailable && h.viewers[viewerKey(hello.HostID, hello.PeerID)] == nil && len(h.viewers) < 400 {
-		h.viewers[viewerKey(hello.HostID, hello.PeerID)] = current
-		registered = true
+	} else if !hostUnavailable {
+		key := viewerKey(hello.HostID, hello.PeerID)
+		if existing := h.viewers[key]; existing != nil {
+			superseded = existing
+			h.viewers[key] = current
+			registered = true
+		} else if len(h.viewers) < 400 {
+			h.viewers[key] = current
+			registered = true
+		}
 	}
 	h.mu.Unlock()
+	if superseded != nil {
+		_ = superseded.conn.CloseNow()
+	}
 	if !registered {
 		if hostUnavailable {
 			_ = current.send(map[string]string{"type": "unavailable"})
@@ -113,9 +128,14 @@ func (h *hub) serve(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		h.mu.Lock()
 		if hello.Role == "host" {
-			delete(h.hosts, hello.HostID)
+			if h.hosts[hello.HostID] == current {
+				delete(h.hosts, hello.HostID)
+			}
 		} else {
-			delete(h.viewers, viewerKey(hello.HostID, hello.PeerID))
+			key := viewerKey(hello.HostID, hello.PeerID)
+			if h.viewers[key] == current {
+				delete(h.viewers, key)
+			}
 		}
 		h.mu.Unlock()
 	}()

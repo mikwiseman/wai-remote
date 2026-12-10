@@ -149,7 +149,13 @@ final class HostModel: ObservableObject {
         if let accessActivity { ProcessInfo.processInfo.endActivity(accessActivity) }
     }
     @objc private func screenLocked() { DispatchQueue.main.async { [weak self] in self?.suspendAccess(reason: "Mac заблокирован. Ждём разблокировки.") } }
-    @objc private func screenUnlocked() { DispatchQueue.main.async { [weak self] in self?.restoreAccess() } }
+    @objc private func screenUnlocked() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if SharingRelaunch.sessionActive { self.sleeping = false }
+            self.restoreAccess()
+        }
+    }
     private func suspendAccess(reason: String) {
         guard sharing || starting || accessEnabled else { return }
         stop(reason: reason, cause: "session-suspended", preservingAccess: true)
@@ -382,7 +388,13 @@ final class HostModel: ObservableObject {
         if let signalSender { signalSender(object) } else { signaling?.send(object) }
     }
     func receiveSignal(_ object: [String: Any]) {
-        guard sharing, object["type"] as? String == "offer", let from = object["from"] as? String,
+        guard sharing, let type = object["type"] as? String, let from = object["from"] as? String else { return }
+        if type == "close" {
+            if pending?.id == from { pending = nil }
+            if transport != nil, machine?.author == from { disconnectViewer(cause: "viewer-closed") }
+            return
+        }
+        guard type == "offer",
               let body = object["body"] as? [String: Any], let payloadString = body["payload"] as? String,
               let payload = Data(base64URL: payloadString), let signature = body["signature"] as? String,
               let offer = try? JSONDecoder().decode(Offer.self, from: payload), offer.peerID == from,
@@ -390,7 +402,7 @@ final class HostModel: ObservableObject {
               offer.sdp.utf8.count <= 80_000, offer.nonce.count == 43,
               offer.replaceSessionID.map({ !$0.isEmpty && $0.utf8.count <= 128 }) ?? true,
               offer.expiresAt >= Date().timeIntervalSince1970 * 1000,
-              offer.expiresAt <= (Date().timeIntervalSince1970 + 120) * 1000,
+              offer.expiresAt <= (Date().timeIntervalSince1970 + 300) * 1000,
               let pub = Data(base64URL: offer.publicKey), DeviceIdentity.id(publicKeyData: pub) == from,
               DeviceIdentity.verify(signature, data: payload, domain: "wai-remote/offer/v1", publicKey: offer.publicKey),
               seenNonces[offer.nonce] == nil else { return }
@@ -412,9 +424,10 @@ final class HostModel: ObservableObject {
             }
             disconnectViewer(cause: "replaced")
             machine = nil
-        } else if transport != nil, machine?.author == from,
-                  transport?.isReady == false || machine?.stalled == true || machine?.state.reason == "transport-disconnected" {
-            // Passive recovery is limited to this same device's unfinished session.
+        } else if transport != nil, pending == nil, !localDrawing, machine?.author == from,
+                  let trusted, isLab || !trusted.labOnly {
+            // The exact same trusted device can always replace its own lingering transport
+            // cleanly, without forcing a busy bounce while WebRTC finishes tearing down.
             disconnectViewer(cause: "replaced")
         }
         guard transport == nil, pending == nil else {
@@ -461,6 +474,10 @@ final class HostModel: ObservableObject {
         guard sharing, let approved = peers.first(where: {
             $0.id == offer.peerID && $0.publicKey == offer.publicKey && $0.isAuthorized() && (isLab || !$0.labOnly)
         }) else { return }
+        if !iceConfiguration.iceServers.isEmpty && iceConfiguration.expiresAt <= Date().timeIntervalSince1970 {
+            sendSignal(["type": "reject", "to": offer.peerID, "body": ["reason": "network"]])
+            stop(reason: "Обновляем параметры подключения…", cause: "relay-expired", preservingAccess: true); return
+        }
         let permissions = Permissions(control: permissions.control, annotate: capturedWindow == nil && permissions.annotate)
         // Changing this preference affects the next viewer, never a held gesture.
         // Old display grants use the new default; an explicit Settings opt-out
@@ -497,12 +514,9 @@ final class HostModel: ObservableObject {
             _ = machine?.setDisplays(availableDisplays())
             _ = machine?.setIndependentPointer(independentPointer)
         }
-        if !iceConfiguration.iceServers.isEmpty && iceConfiguration.expiresAt <= Date().timeIntervalSince1970 {
-            stop(reason: "Обновляем параметры подключения…", cause: "relay-expired", preservingAccess: true); return
-        }
         let peer = PeerTransport(factory: factory, source: capture.source, ice: iceConfiguration); transport = peer
         connectedName = offer.name; status = "Соединяемся…"
-        connectionDeadline = ProcessInfo.processInfo.systemUptime + 20
+        connectionDeadline = ProcessInfo.processInfo.systemUptime + 25
         let generation = connectionGeneration
         peer.onOpen = { [weak self, weak peer] in
             guard let self, self.transport === peer else { return }
@@ -550,6 +564,10 @@ final class HostModel: ObservableObject {
                 self.sendSignal(["type":"reject","to":offer.peerID,"body":["reason":"network"]])
                 self.disconnectViewer(cause: "negotiation"); self.status = "Не удалось установить соединение. Можно попробовать снова."
             case .success(let sdp):
+                // Give DTLS/SCTP a full 20 seconds after ICE gathering finishes.
+                if self.connectionDeadline != nil {
+                    self.connectionDeadline = ProcessInfo.processInfo.systemUptime + 20
+                }
                 let answer: [String: Any] = ["hostID":self.identity.id,"peerID":offer.peerID,"nonce":offer.nonce,"sdp":sdp,"lab":self.isLab,"name":String((Host.current().localizedName ?? "Mac").prefix(60))]
                 guard let data = try? JSONSerialization.data(withJSONObject: answer), let sig = try? self.identity.sign(data, domain: "wai-remote/answer/v1") else { return }
                 self.sendSignal(["type":"answer","to":offer.peerID,"body":["payload":data.base64URL,"signature":sig]])
@@ -832,6 +850,10 @@ final class HostModel: ObservableObject {
             resizeWindowIfNeeded(frame.size)
         }
         if sharing && !isLab && !screenAllowed { stop(reason: "Разрешение на экран отозвано", cause: "screen-permission-revoked"); return }
+        if sharing && transport == nil && pending == nil && !iceConfiguration.iceServers.isEmpty &&
+            iceConfiguration.expiresAt <= now.timeIntervalSince1970 + 60 {
+            stop(reason: "Обновляем параметры подключения…", cause: "relay-expired", preservingAccess: true); return
+        }
         if let deadline = connectionDeadline, ProcessInfo.processInfo.systemUptime >= deadline {
             if let author = machine?.author { sendSignal(["type":"reject","to":author,"body":["reason":"network"]]) }
             disconnectViewer(cause: "connect-timeout"); status = "Не удалось установить соединение. Можно попробовать снова."
@@ -875,4 +897,9 @@ final class HostModel: ObservableObject {
         }
         labWindow?.center(); labWindow?.makeKeyAndOrderFront(nil)
     }
+    #if DEBUG
+    func setICEConfigurationForTesting(_ configuration: ICEConfiguration) {
+        iceConfiguration = configuration
+    }
+    #endif
 }

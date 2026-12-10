@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -198,5 +201,124 @@ func TestOfflineHostReportsUnavailableWithoutIssuingRelayCredentials(t *testing.
 	h.mu.Unlock()
 	if registered != 0 {
 		t.Fatal("offline connection occupied a viewer slot")
+	}
+}
+
+func TestAuthenticatedHostReconnectReplacesStaleSocket(t *testing.T) {
+	h := newHub()
+	server := httptest.NewServer(httpHandler(h))
+	defer server.Close()
+	url := "ws" + strings.TrimPrefix(server.URL, "http")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialHost := func() (*websocket.Conn, Hello) {
+		c, _, err := websocket.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		var challenge map[string]string
+		if err = wsjson.Read(ctx, c, &challenge); err != nil {
+			t.Fatal(err)
+		}
+		hello := signedHelloWithKey(t, key, "host", challenge["nonce"], "")
+		if err = wsjson.Write(ctx, c, hello); err != nil {
+			t.Fatal(err)
+		}
+		var ready map[string]string
+		if err = wsjson.Read(ctx, c, &ready); err != nil {
+			t.Fatalf("authenticated host reconnect must replace stale socket: %v", err)
+		}
+		if ready["type"] != "ready" {
+			t.Fatalf("expected ready, got %v", ready)
+		}
+		return c, hello
+	}
+
+	stale, first := dialHost()
+	fresh, _ := dialHost()
+
+	// Closing the superseded socket must not remove the replacement registration.
+	var staleMsg map[string]any
+	if err := wsjson.Read(ctx, stale, &staleMsg); err == nil {
+		t.Fatal("expected superseded host socket to close")
+	}
+	stale.CloseNow()
+
+	viewer, v := connectTest(t, url, "viewer", first.HostID)
+	if err := wsjson.Write(ctx, viewer, envelope{Type: "offer"}); err != nil {
+		t.Fatal(err)
+	}
+	var received envelope
+	if err := wsjson.Read(ctx, fresh, &received); err != nil {
+		t.Fatalf("offer did not reach replacement host socket: %v", err)
+	}
+	if received.Type != "offer" || received.From != v.PeerID {
+		t.Fatalf("unexpected offer: %+v", received)
+	}
+}
+
+func TestAuthenticatedViewerReconnectReplacesStaleSocket(t *testing.T) {
+	h := newHub()
+	server := httptest.NewServer(httpHandler(h))
+	defer server.Close()
+	url := "ws" + strings.TrimPrefix(server.URL, "http")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	hostConn, hostHello := connectTest(t, url, "host", "")
+	viewerKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialViewer := func() (*websocket.Conn, Hello) {
+		c, _, err := websocket.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		var challenge map[string]string
+		if err = wsjson.Read(ctx, c, &challenge); err != nil {
+			t.Fatal(err)
+		}
+		hello := signedHelloWithKey(t, viewerKey, "viewer", challenge["nonce"], hostHello.HostID)
+		if err = wsjson.Write(ctx, c, hello); err != nil {
+			t.Fatal(err)
+		}
+		var ready map[string]string
+		if err = wsjson.Read(ctx, c, &ready); err != nil {
+			t.Fatalf("authenticated viewer reconnect must replace stale socket: %v", err)
+		}
+		if ready["type"] != "ready" {
+			t.Fatalf("expected ready, got %v", ready)
+		}
+		return c, hello
+	}
+
+	stale, v := dialViewer()
+	fresh, _ := dialViewer()
+
+	var staleMsg map[string]any
+	if err := wsjson.Read(ctx, stale, &staleMsg); err == nil {
+		t.Fatal("expected superseded viewer socket to close")
+	}
+	stale.CloseNow()
+
+	if err := wsjson.Write(ctx, hostConn, envelope{Type: "answer", To: v.PeerID}); err != nil {
+		t.Fatal(err)
+	}
+	var answer envelope
+	if err := wsjson.Read(ctx, fresh, &answer); err != nil {
+		t.Fatalf("answer did not reach replacement viewer socket: %v", err)
+	}
+	if answer.Type != "answer" || answer.From != hostHello.HostID {
+		t.Fatalf("unexpected answer: %+v", answer)
 	}
 }

@@ -154,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func connect() {
         guard viewer != nil else { return }
+        if viewer.connectionBusy { viewer.disconnect(message: "") }
         if !viewer.connected && !viewer.connecting { viewer.connect() }
         if viewerWindow == nil {
             let size = NSSize(width: 1200, height: 780)
@@ -166,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             remote.setContentSize(size)
             remote.center(); viewerWindow = remote
         }
+        viewerWindow?.title = viewer.computerName
         window?.orderOut(nil)
         if viewerWindow?.isMiniaturized == true { viewerWindow?.deminiaturize(nil) }
         viewerWindow?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)

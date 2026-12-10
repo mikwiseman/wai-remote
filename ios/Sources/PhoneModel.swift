@@ -141,7 +141,8 @@ final class PhoneModel: ObservableObject {
                 guard let self, self.attempt == token else { return }
                 if !self.connected { self.recover(message: "Ожидаем Mac…") }
             }
-            timeout = Timer.connectionTimer(withTimeInterval: 110, repeats: false) { [weak self] _ in
+            let connectLimit: TimeInterval = invite.secret == nil ? 30 : 110
+            timeout = Timer.connectionTimer(withTimeInterval: connectLimit, repeats: false) { [weak self] _ in
                 guard let self, self.attempt == token else { return }; self.recover(message: "Mac пока не отвечает…")
             }
             signal.connect()
@@ -277,6 +278,7 @@ final class PhoneModel: ObservableObject {
         heartbeatAcknowledged = false
         resumeInvitation = nil
         if connected, let release = session.release(), let data = try? JSONEncoder().encode(release) { _ = transport?.send(data) }
+        if cancelRecovery && (connected || connecting) { signaling?.send(["type": "close"]) }
         attempt = UUID(); heartbeat?.invalidate(); heartbeat = nil; timeout?.invalidate(); timeout = nil
         signaling?.close(); signaling = nil; transport?.close(); transport = nil
         currentInvite = nil

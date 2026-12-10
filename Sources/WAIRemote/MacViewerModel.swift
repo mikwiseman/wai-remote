@@ -35,6 +35,7 @@ class MacViewerModel: ObservableObject {
     @Published var connectionInterrupted = false
     @Published private(set) var connectionBusy = false
     @Published private(set) var canSwitchConnection = false
+    @Published private(set) var needsNewInvitation = false
     @Published var receivedFrame = false
     @Published var pasteFailure: String?
     @Published var track: RTCVideoTrack? {
@@ -162,6 +163,11 @@ class MacViewerModel: ObservableObject {
         suppressAutoTakeover = false
         connect(replacingSessionID: nil, userInitiated: userInitiated)
     }
+    func connect(to targetInvitation: String) {
+        if connected || connecting || connectionBusy { disconnect(message: "") }
+        invitation = targetInvitation
+        connect()
+    }
     private func connect(replacingSessionID: String?, userInitiated: Bool) {
         guard !connecting, !connected, let identity else { return }
         do {
@@ -187,7 +193,8 @@ class MacViewerModel: ObservableObject {
                 guard let self, self.attempt == token else { return }
                 if !self.connected { self.recover(message: "Ожидаем Mac…", cause: "signaling-failed") }
             }
-            timeout = Timer.connectionTimer(withTimeInterval: 110, repeats: false) { [weak self] _ in
+            let connectLimit: TimeInterval = invite.secret == nil ? 30 : 110
+            timeout = Timer.connectionTimer(withTimeInterval: connectLimit, repeats: false) { [weak self] _ in
                 guard let self, self.attempt == token else { return }; self.recover(message: "Mac пока не отвечает…", cause: "connect-timeout")
             }
             signal.connect()
@@ -301,8 +308,12 @@ class MacViewerModel: ObservableObject {
             } else if reason == "session-replaced" {
                 disconnect(message: "Управление перенесено на другое устройство")
                 detail = "Нажмите «Подключиться снова», чтобы вернуть управление сюда."
+            } else if reason == "new-invite-required" {
+                disconnect(message: "Нужно подтвердить доступ на Mac")
+                needsNewInvitation = true
+                detail = "Срок доступа истёк или он был отозван. Вставьте новую ссылку приглашения — дальше подключение снова будет в один клик."
             } else {
-                disconnect(message: reason == "new-invite-required" ? "Откройте доступ к экрану Mac и создайте новое приглашение." : "Подключение отклонено на Mac.")
+                disconnect(message: "Подключение отклонено на Mac.")
             }
         }
     }
@@ -315,6 +326,8 @@ class MacViewerModel: ObservableObject {
     func recover(message: String, cause: String) {
         guard !connectionBusy else { return }
         PerformanceLog.record("viewer-recover", ["cause": cause, "connected": connected])
+        let keepUserIntent = !connected && userInitiatedConnect &&
+            ["host-unavailable", "signaling-failed", "host-network"].contains(cause)
         let target = currentInvite.flatMap { invite in
             invite.secret == nil || connected || answerAccepted ? invite.savedURL.absoluteString : nil
         } ?? recoveryInvitation
@@ -328,7 +341,7 @@ class MacViewerModel: ObservableObject {
         retryTimer = Timer.connectionTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             guard let self, self.recoveryInvitation == target else { return }
             self.retryTimer = nil; self.connecting = false; self.invitation = target
-            self.suppressAutoTakeover = true
+            self.suppressAutoTakeover = !keepUserIntent
             defer { self.suppressAutoTakeover = false }
             self.connect()
         }
@@ -340,11 +353,12 @@ class MacViewerModel: ObservableObject {
         heartbeatAcknowledged = false
         resumeInvitation = nil
         if connected, let release = session.release(), let data = try? JSONEncoder().encode(release) { _ = transport?.send(data) }
+        if cancelRecovery && (connected || connecting) { signaling?.send(["type": "close"]) }
         attempt = UUID(); heartbeat?.invalidate(); heartbeat = nil; qualityTimer?.invalidate(); qualityTimer = nil; timeout?.invalidate(); timeout = nil
         signaling?.close(); signaling = nil; transport?.close(); transport = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
         connecting = false; connected = false; connectionInterrupted = false; receivedFrame = false; track = nil; session = ViewerSession()
-        busyInvite = nil; busySessionID = nil; connectionBusy = false; canSwitchConnection = false; userInitiatedConnect = false
+        busyInvite = nil; busySessionID = nil; connectionBusy = false; canSwitchConnection = false; needsNewInvitation = false; userInitiatedConnect = false
         strokes = []; previews = [:]; snapshot = nil; hiddenIDs = []; erasedIDs = []; activeStroke = nil; selectedID = nil
         answerAccepted = false; offerStarted = false; gestureRevision += 1; heldKeys = []; heldButtons = []
         viewportZoom = 1; resetZoomRevision += 1; quality = nil
